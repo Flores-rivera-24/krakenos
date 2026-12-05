@@ -245,5 +245,41 @@ describe('DeleteButton', () => {
       fireEvent.click(boton);
       expect(onDelete).toHaveBeenCalledTimes(1);
     });
+
+    describe('flujo con confirmación', () => {
+      const confirmar = (onDelete: () => Promise<unknown>) => {
+        render(<DeleteButton onDelete={onDelete}>Eliminar</DeleteButton>);
+        fireEvent.click(screen.getByRole('button', { name: 'Eliminar' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+        return screen.getByRole('button', { name: 'Eliminar' });
+      };
+
+      it('tras confirmar, el foco queda en el botón principal con aria-disabled', () => {
+        const boton = confirmar(() => new Promise<void>(() => {}));
+        expect(boton).toHaveFocus();
+        expect(boton).toHaveAttribute('aria-disabled', 'true');
+      });
+
+      it('si la acción falla, el foco sigue ahí y Enter vuelve a armar', async () => {
+        // Como los handlers reales: capturan el fallo, avisan y resuelven (si rechazara, el rechazo
+        // saldría sin capturar de `handle`, que no tiene catch).
+        let fallar: () => void = () => {};
+        const boton = confirmar(() => new Promise<void>((r) => (fallar = r)));
+        await act(async () => fallar());
+        await waitFor(() => expect(boton).toHaveAttribute('aria-disabled', 'false'));
+        expect(boton).toHaveFocus();
+        fireEvent.click(boton); // Enter sobre un button dispara click
+        expect(screen.getByRole('button', { name: 'Confirmar' })).toBeInTheDocument();
+      });
+
+      it('una sola llamada aunque se pulse varias veces mientras está pendiente', () => {
+        const onDelete = vi.fn(() => new Promise<void>(() => {}));
+        const boton = confirmar(onDelete);
+        fireEvent.click(boton);
+        fireEvent.click(boton);
+        expect(onDelete).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('button', { name: 'Confirmar' })).toBeNull();
+      });
+    });
   });
 });
