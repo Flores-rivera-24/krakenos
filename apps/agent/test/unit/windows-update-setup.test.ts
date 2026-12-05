@@ -88,11 +88,21 @@ const heredan = (dir: string, rehechas: Set<string>) =>
   /KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False';
 function fakeRun(
   ev: Ev[],
-  opt: { dueno?: string; marca?: boolean; sddl?: string; code?: number; ignoraDeny?: boolean } = {},
+  opt: {
+    dueno?: string;
+    marca?: boolean;
+    sddl?: string;
+    code?: number;
+    ignoraDeny?: boolean;
+    duenoCarpetas?: string;
+    ignoraSetowner?: boolean;
+    textoDeny?: string;
+  } = {},
 ) {
   const envs: Record<string, string>[] = [];
   const rehechas = new Set<string>();
   const denegadas = new Map<string, string>();
+  const conDueno = new Set<string>();
   const run = async (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
     const linea = [cmd, ...args].join(' ');
     ev.push(linea);
@@ -105,6 +115,8 @@ function fakeRun(
       return { code: opt.code ?? 0, stdout: `SDDL:${opt.sddl ?? o?.env?.KR_SDDL}` };
     if (cmd === 'icacls' && args[1] === '/deny' && !opt.ignoraDeny)
       denegadas.set(args[0] as string, /\*(S-[-\d]+):/.exec(args[2] ?? '')?.[1] ?? '');
+    if (cmd === 'icacls' && args[1] === '/setowner' && !opt.ignoraSetowner)
+      conDueno.add(args[0] as string);
     const rehecha = /SetAccessControl\('([^']*)'/.exec(linea)?.[1];
     if (rehecha) rehechas.add(rehecha);
     if (cmd === 'powershell.exe') {
@@ -112,7 +124,7 @@ function fakeRun(
       return {
         code: 0,
         stdout: [
-          `OWNER:${opt.dueno && !rehechas.has(dir) ? opt.dueno : 'S-1-5-32-544'}`,
+          `OWNER:${opt.duenoCarpetas && /[\\/](data|prisma)$/.test(dir) && !conDueno.has(dir) ? opt.duenoCarpetas : opt.dueno && !rehechas.has(dir) ? opt.dueno : 'S-1-5-32-544'}`,
           // La carpeta nueva de ProgramData hereda Users hasta que se rehace su DACL.
           ...(rehechas.has(dir) || opt.marca
             ? []
@@ -120,7 +132,9 @@ function fakeRun(
           // Una subcarpeta (estado\\) recibe SYSTEM y Administradores HEREDADAS hasta que se rehace su DACL.
           `S-1-5-18|FullControl|Allow|${heredan(dir, rehechas)}`,
           `S-1-5-32-544|FullControl|Allow|${heredan(dir, rehechas)}`,
-          ...(denegadas.has(dir) ? [`${denegadas.get(dir)}|Delete|Deny|False`] : []),
+          ...(denegadas.has(dir)
+            ? [`${denegadas.get(dir)}|${opt.textoDeny ?? 'Delete'}|Deny|False`]
+            : []),
           ...(/estado$/.test(dir) && ev.some((l) => l.includes('/grant:r') && l.includes(SID))
             ? [`${SID}|ReadAndExecute, Synchronize|Allow|False`]
             : []),
@@ -291,6 +305,45 @@ describe('denyServiceDelete', () => {
       true,
     );
   });
+  it('las carpetas que creó el servicio pasan a Administradores ANTES de denegar (el dueño tiene WRITE_DAC)', async () => {
+    const ev: Ev[] = [];
+    await denyServiceDelete({
+      dataDir: DATOS,
+      serviceSid: SID,
+      run: fakeRun(ev, { duenoCarpetas: SID }).run,
+      fs: fakeFs(ev),
+    });
+    for (const sub of ['data', 'prisma']) {
+      const d = join(DATOS, sub);
+      const dueno = ev.indexOf(`icacls ${d} /setowner *S-1-5-32-544`);
+      expect(dueno).toBeGreaterThan(-1);
+      expect(dueno).toBeLessThan(ev.indexOf(`icacls ${d} /deny *${SID}:(DE)`));
+    }
+    expect(ev.filter((l) => l.includes('/setowner')).every((l) => !/\/T\b/.test(l))).toBe(true);
+  });
+  it('si el dueño sigue siendo el servicio tras el /setowner, aborta', async () => {
+    await expect(
+      denyServiceDelete({
+        dataDir: DATOS,
+        serviceSid: SID,
+        run: fakeRun([], { duenoCarpetas: SID, ignoraSetowner: true }).run,
+        fs: fakeFs([]),
+      }),
+    ).rejects.toThrow(/dueño/);
+  });
+  it.each(['Delete', 'Delete, Synchronize'])(
+    'acepta la denegación impresa como «%s»',
+    async (t) => {
+      await expect(
+        denyServiceDelete({
+          dataDir: DATOS,
+          serviceSid: SID,
+          run: fakeRun([], { textoDeny: t }).run,
+          fs: fakeFs([]),
+        }),
+      ).resolves.toBeUndefined();
+    },
+  );
   it('si la denegación no queda en la ACL, aborta', async () => {
     const ev: Ev[] = [];
     await expect(

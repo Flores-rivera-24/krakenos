@@ -225,7 +225,7 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
     log: (l: string) => logs.push(l),
     pid: 100,
     pidVivo: () => false,
-    inicioSistemaMs: 0,
+    uptime: () => 100000,
   };
   const estado = () => {
     const n = nodos.get(ESTADO);
@@ -691,22 +691,47 @@ describe('ronda 1 · el instalador anterior se copia y se ejecuta desde actualiz
   });
 });
 
-describe('ronda 1 · lock anterior al arranque del sistema (I4)', () => {
-  it('con el PID vivo (reutilizado tras el reinicio) y el lock más viejo que el arranque, se pisa', async () => {
+describe('ronda 2 · lock con el uptime guardado (I4, N3)', () => {
+  const lock = JSON.stringify;
+  const conLock = (contenido: string, uptime: number, vivo = true) => {
     const m = montar();
-    m.ctx.inicioSistemaMs = 5000;
-    m.ctx.pidVivo = () => true;
-    m.poner(join(TRABAJO, 'en-curso.lock'), '555', { mtimeMs: 1000 });
+    m.ctx.uptime = () => uptime;
+    m.ctx.pidVivo = () => vivo;
+    m.poner(join(TRABAJO, 'en-curso.lock'), contenido);
+    return m;
+  };
+  it('PID vivo (reutilizado tras reiniciar) y uptime actual MENOR que el guardado: se pisa', async () => {
+    const m = conLock(lock({ pid: 555, uptime: 5000 }), 100);
     await actualizar(m.ctx);
     expect(m.estado()?.result?.ok).toBe(true);
   });
-  it('con el PID vivo y el lock posterior al arranque, no se pisa', async () => {
-    const m = montar();
-    m.ctx.inicioSistemaMs = 5000;
-    m.ctx.pidVivo = () => true;
-    m.poner(join(TRABAJO, 'en-curso.lock'), '555', { mtimeMs: 9000 });
+  it('PID vivo y uptime actual mayor: no se pisa (aunque el reloj saltara)', async () => {
+    const m = conLock(lock({ pid: 555, uptime: 5000 }), 9000);
     await actualizar(m.ctx);
     expect(m.estado()).toBeNull();
+    expect(m.logs).toContain('ya hay una actualización en curso');
+  });
+  it('lock del formato anterior (solo el PID): se decide por el PID', async () => {
+    const vivo = conLock('555', 100);
+    await actualizar(vivo.ctx);
+    expect(vivo.estado()).toBeNull();
+    const muerto = conLock('555', 100, false);
+    await actualizar(muerto.ctx);
+    expect(muerto.estado()?.result?.ok).toBe(true);
+  });
+  it('el lock que toma guarda su PID y el uptime', async () => {
+    const m = montar();
+    m.ctx.uptime = () => 1234;
+    let visto = '';
+    const abrir = m.ctx.fs.open;
+    m.ctx.fs.open = async (p: string, f: string) => {
+      const h = await abrir(p, f);
+      if (p.endsWith('en-curso.lock'))
+        return { ...h, writeFile: async (t: string) => ((visto = t), h.writeFile(t)) };
+      return h;
+    };
+    await actualizar(m.ctx);
+    expect(JSON.parse(visto)).toEqual({ pid: 100, uptime: 1234 });
   });
 });
 

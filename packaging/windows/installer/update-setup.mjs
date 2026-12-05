@@ -106,15 +106,22 @@ export async function denyServiceDelete({ dataDir, serviceSid, run, fs }) {
   for (const sub of ['data', 'prisma']) {
     const dir = join(dataDir, sub);
     await fs.mkdir(dir, { recursive: true });
+    // El dueño de un objeto tiene WRITE_DAC implícito: si lo creó el servicio, podría quitarse la denegación.
+    await ok(run, 'icacls', [dir, '/setowner', '*S-1-5-32-544']);
     await ok(run, 'icacls', [dir, '/deny', `*${serviceSid}:(DE)`]);
     const d = dir.replaceAll("'", "''");
     const { stdout } = await ok(run, 'powershell.exe', [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `[System.IO.Directory]::GetAccessControl('${d}').GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value + '|' + $_.FileSystemRights + '|' + $_.AccessControlType + '|' + $_.IsInherited }`,
+      `$a = [System.IO.Directory]::GetAccessControl('${d}'); 'OWNER:' + $a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value; $a.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value + '|' + $_.FileSystemRights + '|' + $_.AccessControlType + '|' + $_.IsInherited }`,
     ]);
-    const hay = stdout.split(/\r?\n/).some((l) => l.trim() === `${serviceSid}|Delete|Deny|False`);
+    const lineas = stdout.split(/\r?\n/).map((l) => l.trim());
+    if (!lineas.includes('OWNER:S-1-5-32-544'))
+      throw new Error(`el dueño de ${dir} no es Administradores: la denegación no se sostendría`);
+    const hay = lineas.some((l) =>
+      new RegExp(`^${serviceSid}\\|Delete(, Synchronize)?\\|Deny\\|False$`).test(l),
+    );
     if (!hay) throw new Error(`la denegación de borrar ${dir} no quedó en su ACL`);
   }
 }

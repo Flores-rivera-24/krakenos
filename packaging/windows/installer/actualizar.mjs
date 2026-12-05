@@ -194,16 +194,23 @@ async function tomarLock(ctx) {
   for (let intento = 0; intento < 2; intento++) {
     try {
       const h = await fs.open(lock, 'wx');
-      await h.writeFile(String(ctx.pid));
+      await h.writeFile(JSON.stringify({ pid: ctx.pid, uptime: ctx.uptime() }));
       await h.close();
       return true;
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      const pid = Number(await fs.readFile(lock, 'utf8').catch(() => ''));
-      // Un lock anterior al arranque del sistema es de un corte de luz: su PID puede ser de otro proceso ya.
-      const st = await fs.lstat(lock).catch(() => null);
-      const huerfano = !st || st.mtimeMs < ctx.inicioSistemaMs;
-      if (!huerfano && pid && ctx.pidVivo(pid)) return false;
+      const crudo = await fs.readFile(lock, 'utf8').catch(() => '');
+      // Formato actual `{pid, uptime}`; el anterior era solo el PID (se decide por él).
+      let dueno = {};
+      try {
+        dueno = JSON.parse(crudo);
+      } catch {
+        /* formato anterior */
+      }
+      const pid = Number(typeof dueno === 'object' && dueno ? dueno.pid : dueno) || Number(crudo);
+      // Un uptime actual MENOR que el guardado solo ocurre tras reiniciar: el PID puede ser de otro proceso.
+      const reiniciado = typeof dueno?.uptime === 'number' && ctx.uptime() < dueno.uptime;
+      if (!reiniciado && pid && ctx.pidVivo(pid)) return false;
       await fs.rm(lock, { force: true });
     }
   }
@@ -456,7 +463,7 @@ if (import.meta.main) {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log,
     pid: process.pid,
-    inicioSistemaMs: Date.now() - uptime() * 1000,
+    uptime: () => uptime(),
     pidVivo: (pid) => {
       try {
         process.kill(pid, 0);
