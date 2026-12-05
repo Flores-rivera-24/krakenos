@@ -2,7 +2,7 @@
  * Piezas de sistema de ficheros de `actualizar.mjs`: comprobar carpetas reales, copiar sin seguir enlaces
  * y escribir el estado de forma atómica. Solo `import` estáticos de `node:`.
  */
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const norm = (p) =>
   String(p)
@@ -22,7 +22,7 @@ export function carpetaReal(realpath, dir) {
  * Copia un fichero NORMAL (no enlace, `nlink` 1, ≤ `max`) sin seguir enlaces: `lstat`, `open` y `fstat` del
  * handle con el mismo `dev`+`ino` (si lo cambiaron entre medias, se rechaza). `destino` con `wx`.
  */
-export async function copiarSinEnlaces({ fs, origen, destino, max }) {
+export async function copiarSinEnlaces({ fs, realpath, origen, destino, max }) {
   const l = await fs.lstat(origen);
   if (!l.isFile() || l.isSymbolicLink()) throw new Error(`${origen} no es un fichero normal`);
   if (l.nlink !== 1) throw new Error(`${origen} tiene enlaces duros`);
@@ -32,6 +32,13 @@ export async function copiarSinEnlaces({ fs, origen, destino, max }) {
   try {
     const s = await h.stat();
     if (s.dev !== l.dev || s.ino !== l.ino) throw new Error(`${origen} cambió mientras se abría`);
+    // La carpeta padre se vuelve a comprobar con el fichero ya abierto: el servicio puede renombrarla y
+    // plantar una junction entre la primera comprobación y esta lectura. El handle ya es el fichero; la
+    // `lstat` de la ruta tiene que seguir siendo ese mismo fichero.
+    carpetaReal(realpath, dirname(origen));
+    const l2 = await fs.lstat(origen);
+    if (!l2.isFile() || l2.dev !== s.dev || l2.ino !== s.ino)
+      throw new Error(`${origen} cambió mientras se abría`);
     salida = await fs.open(destino, 'wx');
     const buf = Buffer.alloc(64 * 1024);
     let total = 0;

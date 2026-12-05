@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, constants as FS, readFileSync, realpathSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { get as httpsGet } from 'node:https';
+import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { entornoSeguro, MARCA_HKLM, stopService, waitHealthy } from './steps.mjs';
@@ -29,7 +30,10 @@ const MAX_FIRMA = 1024;
 const MAX_EXE = 512 * MIB;
 const MAX_BASE = 8 * 1024 * MIB;
 const MARGEN_LIBRE = 512 * MIB;
-const VERSION_SEGURA = /^[0-9A-Za-z.+-]{1,64}$/;
+// El mismo criterio que el manifiesto (`update-manifest.ts`): X.Y.Z sin ceros a la izquierda. Una versión se
+// usa como nombre de carpeta ANTES de verificarse: nada que no sea esto llega a una ruta.
+const PART = '(?:0|[1-9]\\d{0,8})';
+const VERSION = new RegExp(`^${PART}\\.${PART}\\.${PART}$`);
 
 const recortar = (s) => String(s).slice(0, 300);
 const rutaInstalador = (dir, v) => join(dir, `KrakenOS-Setup-${v}-x64.exe`);
@@ -52,6 +56,7 @@ const rutas = (ctx) => {
   return {
     trabajo,
     anterior: join(trabajo, 'anterior'),
+    peticion: join(trabajo, 'peticion'),
     lock: join(trabajo, 'en-curso.lock'),
     base: join(trabajo, 'dev.db.pre-update'),
     estadoDir: join(ctx.adminDir, 'estado'),
@@ -119,17 +124,22 @@ export async function revertir(ctx, estado, pasos = []) {
   let detalle = null;
   try {
     const serviceExe = join(ctx.installDir, 'service', 'KrakenOS-service.exe');
+    if (!VERSION.test(estado.fromVersion)) throw new Error('la versión anterior no es válida');
     await stopService({ serviceExe, run: ctx.run, sleep: ctx.sleep });
-    carpetaReal(ctx.realpath, r.prisma);
+    // La carpeta se comprueba justo antes de CADA escritura: el servicio podría cambiarla por una junction.
+    const prismaReal = () => carpetaReal(ctx.realpath, r.prisma);
     const ts = ctx.now().toISOString().replace(/\D/g, '');
-    for (const f of ['dev.db', 'dev.db-wal', 'dev.db-shm'])
+    for (const f of ['dev.db', 'dev.db-wal', 'dev.db-shm']) {
+      prismaReal();
       await fs
         .rename(join(r.prisma, f), join(r.prisma, `${f}.antes-de-revertir-${ts}`))
         .catch((e) => {
           if (e.code !== 'ENOENT') throw e;
         });
+    }
+    prismaReal();
     await fs.copyFile(r.base, join(r.prisma, 'dev.db'), FS.COPYFILE_EXCL);
-    const code = await correrInstalador(ctx, rutaInstalador(r.instaladores, estado.fromVersion));
+    const code = await correrInstalador(ctx, rutaInstalador(r.anterior, estado.fromVersion));
     if (code !== 0) throw new Error(`el instalador anterior salió con ${code}`);
     if ((await leerVersionInstalada(ctx.run)) !== estado.fromVersion)
       throw new Error('la versión anterior no quedó anotada');
@@ -172,7 +182,8 @@ export async function recuperar(ctx) {
 async function limpiar(ctx) {
   const r = rutas(ctx);
   const v = (await leerEstado(ctx))?.targetVersion;
-  for (const d of [v && VERSION_SEGURA.test(v) ? join(r.trabajo, v) : null, r.anterior, r.base])
+  const dirV = typeof v === 'string' && VERSION.test(v) ? join(r.trabajo, v) : null;
+  for (const d of [dirV, r.peticion, r.anterior, r.base])
     if (d) await ctx.fs.rm(d, { recursive: true, force: true }).catch(() => {});
 }
 
@@ -189,7 +200,10 @@ async function tomarLock(ctx) {
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       const pid = Number(await fs.readFile(lock, 'utf8').catch(() => ''));
-      if (pid && ctx.pidVivo(pid)) return false;
+      // Un lock anterior al arranque del sistema es de un corte de luz: su PID puede ser de otro proceso ya.
+      const st = await fs.lstat(lock).catch(() => null);
+      const huerfano = !st || st.mtimeMs < ctx.inicioSistemaMs;
+      if (!huerfano && pid && ctx.pidVivo(pid)) return false;
       await fs.rm(lock, { force: true });
     }
   }
@@ -244,7 +258,8 @@ export async function actualizar(ctx) {
     } catch (e) {
       return rechazar('INSTALL_REFUSED', e.message);
     }
-    const cp = (origen, destino, max) => copiarSinEnlaces({ fs, origen, destino, max });
+    const cp = (origen, destino, max) =>
+      copiarSinEnlaces({ fs, realpath: ctx.realpath, origen, destino, max });
     let version;
     let dirV;
     let manifiesto;
@@ -253,7 +268,7 @@ export async function actualizar(ctx) {
       await fs.rm(r.anterior, { recursive: true, force: true });
       await fs.mkdir(r.anterior, { recursive: true });
       // La versión sale del manifiesto leído desde la COPIA; el fichero firmado lo valida `verify-update`.
-      const tmp = join(r.trabajo, 'peticion');
+      const tmp = r.peticion;
       await fs.rm(tmp, { recursive: true, force: true });
       await fs.mkdir(tmp, { recursive: true });
       await cp(join(r.updates, 'manifest.json'), join(tmp, 'manifest.json'), MAX_MANIFIESTO);
@@ -261,9 +276,10 @@ export async function actualizar(ctx) {
       version = /"version"\s*:\s*"([^"]+)"/.exec(
         await fs.readFile(join(tmp, 'manifest.json'), 'utf8'),
       )?.[1];
-      if (!version || !VERSION_SEGURA.test(version))
-        throw new Error('el manifiesto no trae versión');
+      if (!version || !VERSION.test(version))
+        throw new Error('el manifiesto no trae una versión X.Y.Z');
       dirV = join(r.trabajo, version);
+      if (dirname(dirV) !== r.trabajo) throw new Error('la versión no es un nombre de carpeta');
       await fs.rm(dirV, { recursive: true, force: true });
       await fs.rename(tmp, dirV);
       manifiesto = join(dirV, 'manifest.json');
@@ -277,7 +293,8 @@ export async function actualizar(ctx) {
     await cp(join(r.updates, `KrakenOS-Setup-${version}-x64.exe`), exe, MAX_EXE).catch((e) =>
       ctx.log(`el instalador no se copió: ${e.message}`),
     );
-    if (!hklm) return rechazar('INSTALL_REFUSED', 'no consta la versión instalada');
+    if (!hklm || !VERSION.test(hklm))
+      return rechazar('INSTALL_REFUSED', 'no consta la versión instalada');
     const verificador = join(ctx.installDir, 'app', 'agent', 'dist', 'verify-update.js');
     const verificar = (args) =>
       ctx.run(ctx.nodeExe, [verificador, ...args, '--platform', 'win-x64'], { cwd: ctx.adminDir });
@@ -298,8 +315,11 @@ export async function actualizar(ctx) {
       ).code !== 0
     )
       return rechazar('BAD_PACKAGE', 'la verificación del paquete falló');
-    const anteriorExe = rutaInstalador(r.instaladores, hklm);
+    // El anterior se copia a `actualizacion\anterior` y SE VERIFICA ESA COPIA: el instalador nuevo puede podar
+    // `instaladores\` y `revertir` ejecuta exactamente este fichero.
+    const anteriorExe = rutaInstalador(r.anterior, hklm);
     try {
+      await cp(rutaInstalador(r.instaladores, hklm), anteriorExe, MAX_EXE);
       await cp(
         join(r.updates, 'manifest-anterior.json'),
         join(r.anterior, 'manifest.json'),
@@ -327,10 +347,11 @@ export async function actualizar(ctx) {
     }
     try {
       const exeSize = (await fs.lstat(exe)).size;
+      const anteriorSize = (await fs.lstat(anteriorExe)).size;
       const origenBase = join(r.prisma, 'dev.db.pre-update');
       const baseSize = (await fs.lstat(origenBase)).size;
       const st = await fs.statfs(ctx.adminDir);
-      if (st.bavail * st.bsize < 2 * exeSize + baseSize + MARGEN_LIBRE)
+      if (st.bavail * st.bsize < 2 * exeSize + anteriorSize + baseSize + MARGEN_LIBRE)
         return rechazar('INSTALL_REFUSED', 'no hay espacio libre suficiente');
       await fs.rm(r.base, { force: true });
       await cp(origenBase, r.base, MAX_BASE);
@@ -435,6 +456,7 @@ if (import.meta.main) {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log,
     pid: process.pid,
+    inicioSistemaMs: Date.now() - uptime() * 1000,
     pidVivo: (pid) => {
       try {
         process.kill(pid, 0);

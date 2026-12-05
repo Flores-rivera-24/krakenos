@@ -26,6 +26,7 @@ interface Nodo {
   size: number;
   nlink: number;
   ino: number;
+  mtimeMs: number;
 }
 interface Cfg {
   hklm: string | null;
@@ -35,6 +36,8 @@ interface Cfg {
   anterior: { code: number; version?: string };
   sano: (() => boolean) | boolean;
   libre: number;
+  /** Se ejecuta justo cuando «corre» el instalador nuevo (p. ej. poda `instaladores\`). */
+  alInstalar?: () => void;
 }
 
 function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
@@ -52,11 +55,23 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
   const nodos = new Map<string, Nodo>();
   const junctions = new Map<string, string>();
   const cambiarIno = new Set<string>();
+  const rms: string[] = [];
+  const ejecutados: string[] = [];
+  const verifyArgs: string[][] = [];
+  const hooks: { alAbrir?: (p: string) => void; trasRename?: (a: string, b: string) => void } = {};
   let ino = 1;
   const poner = (p: string, data = '', extra: Partial<Nodo> = {}) =>
-    nodos.set(p, { kind: 'file', data, size: data.length, nlink: 1, ino: ino++, ...extra });
+    nodos.set(p, {
+      kind: 'file',
+      data,
+      size: data.length,
+      nlink: 1,
+      ino: ino++,
+      mtimeMs: Date.now(),
+      ...extra,
+    });
   for (const d of [UPD, PRISMA, TRABAJO, join(ADMIN, 'estado'), join(ADMIN, 'instaladores')])
-    nodos.set(d, { kind: 'dir', data: '', size: 0, nlink: 1, ino: ino++ });
+    nodos.set(d, { kind: 'dir', data: '', size: 0, nlink: 1, ino: ino++, mtimeMs: 0 });
   poner(join(UPD, 'manifest.json'), JSON.stringify({ version: A }));
   poner(join(UPD, 'manifest.json.sig'), 'sig');
   poner(exeDe(UPD, A), 'exe-nuevo');
@@ -85,6 +100,7 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
         isDirectory: () => n.kind === 'dir',
         nlink: n.nlink,
         size: n.size,
+        mtimeMs: n.mtimeMs,
         dev: 1,
         ino: n.ino,
       };
@@ -99,9 +115,11 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
         n = nodos.get(p)!;
       }
       const nodo = n;
+      const inoAbierto = n.ino;
+      if (flag === 'r') hooks.alAbrir?.(p);
       let pos = 0;
       return {
-        stat: async () => ({ dev: 1, ino: cambiarIno.has(p) ? nodo.ino + 99 : nodo.ino }),
+        stat: async () => ({ dev: 1, ino: cambiarIno.has(p) ? inoAbierto + 99 : inoAbierto }),
         read: async (buf: Buffer, _o: number, len: number) => {
           const src = Buffer.from(nodo.data);
           const parte = src.subarray(pos, pos + len);
@@ -128,10 +146,12 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
       return n.data;
     },
     rm: async (p: string) => {
+      rms.push(p);
       for (const k of hijos(p)) nodos.delete(k);
     },
     mkdir: async (p: string) => {
-      if (!nodos.has(p)) nodos.set(p, { kind: 'dir', data: '', size: 0, nlink: 1, ino: ino++ });
+      if (!nodos.has(p))
+        nodos.set(p, { kind: 'dir', data: '', size: 0, nlink: 1, ino: ino++, mtimeMs: 0 });
     },
     rename: async (a: string, b: string) => {
       if (!nodos.has(a)) throw enoent();
@@ -143,10 +163,11 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
       }
       if (b.endsWith('actualizacion.json'))
         ev.push(`estado ${JSON.parse(nodos.get(b)!.data).phase}`);
+      hooks.trasRename?.(a, b);
     },
-    copyFile: async (a: string, b: string) => {
+    copyFile: async (a: string, b: string, flags = 0) => {
       ev.push(`copyfile ${basename(a)} ${basename(b)}`);
-      if (nodos.has(b)) throw eexist();
+      if (flags & 1 && nodos.has(b)) throw eexist(); // COPYFILE_EXCL
       const o = nodos.get(a);
       if (!o) throw enoent();
       poner(b, o.data);
@@ -162,6 +183,7 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
     if (nom === 'sc.exe') return { code: 0, stdout: 'STATE : 1  STOPPED' };
     if (cmd === NODE) {
       ev.push(args.includes('--rollback') ? 'verify rollback' : 'verify');
+      verifyArgs.push(args);
       if (!nodos.has(args[args.indexOf('--package') + 1]!)) return { code: 1, stdout: '' };
       return { code: args.includes('--rollback') ? cfg.rollbackCode : cfg.verifyCode, stdout: '' };
     }
@@ -174,6 +196,8 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
       ev.push(
         `instalar ${nuevo ? 'nueva' : 'anterior'} ${cmd} ${args.join(' ')} t=${opts.timeoutMs}`,
       );
+      ejecutados.push(cmd);
+      if (nuevo) cfg.alInstalar?.();
       const r = nuevo ? cfg.instalador : cfg.anterior;
       if ('timedOut' in r && r.timedOut)
         return { code: null, stdout: '', timedOut: true, pid: 4242 };
@@ -201,12 +225,28 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
     log: (l: string) => logs.push(l),
     pid: 100,
     pidVivo: () => false,
+    inicioSistemaMs: 0,
   };
   const estado = () => {
     const n = nodos.get(ESTADO);
     return n ? JSON.parse(n.data) : null;
   };
-  return { ctx, ev, nodos, junctions, cambiarIno, cfg, run, estado, logs, poner };
+  return {
+    ctx,
+    ev,
+    nodos,
+    junctions,
+    cambiarIno,
+    cfg,
+    run,
+    estado,
+    logs,
+    poner,
+    rms,
+    ejecutados,
+    verifyArgs,
+    hooks,
+  };
 }
 
 const instalaciones = (ev: string[]) => ev.filter((e) => e.startsWith('instalar'));
@@ -216,6 +256,7 @@ describe('copiarSinEnlaces', () => {
     const m = montar();
     const n = await copiarSinEnlaces({
       fs: m.ctx.fs,
+      realpath: m.ctx.realpath,
       origen: join(UPD, 'manifest.json.sig'),
       destino: join(TRABAJO, 'x'),
       max: 10,
@@ -227,7 +268,8 @@ describe('copiarSinEnlaces', () => {
     const m = montar();
     const o = join(UPD, 'manifest.json.sig');
     const d = join(TRABAJO, 'x');
-    const intenta = () => copiarSinEnlaces({ fs: m.ctx.fs, origen: o, destino: d, max: 10 });
+    const intenta = () =>
+      copiarSinEnlaces({ fs: m.ctx.fs, realpath: m.ctx.realpath, origen: o, destino: d, max: 10 });
     m.nodos.get(o)!.kind = 'link';
     await expect(intenta()).rejects.toThrow(/fichero normal/);
     m.nodos.get(o)!.kind = 'file';
@@ -247,7 +289,13 @@ describe('copiarSinEnlaces', () => {
     m.nodos.get(o)!.data = 'x'.repeat(50); // size sigue diciendo 3
     m.nodos.get(o)!.size = 3;
     await expect(
-      copiarSinEnlaces({ fs: m.ctx.fs, origen: o, destino: join(TRABAJO, 'y'), max: 10 }),
+      copiarSinEnlaces({
+        fs: m.ctx.fs,
+        realpath: m.ctx.realpath,
+        origen: o,
+        destino: join(TRABAJO, 'y'),
+        max: 10,
+      }),
     ).rejects.toThrow(/supera/);
     expect(m.nodos.has(join(TRABAJO, 'y'))).toBe(false);
   });
@@ -460,6 +508,7 @@ describe('actualizar', () => {
 describe('recuperar', () => {
   const sembrar = (m: ReturnType<typeof montar>, phase: string) => {
     m.poner(join(TRABAJO, 'dev.db.pre-update'), 'base-previa');
+    m.poner(exeDe(join(TRABAJO, 'anterior'), DE), 'exe-viejo');
     m.poner(
       ESTADO,
       JSON.stringify({
@@ -531,5 +580,171 @@ describe('lock', () => {
     m.ctx.pidVivo = () => true;
     await recuperarTarea(m.ctx);
     expect(m.logs).toContain('ya hay una actualización en curso');
+  });
+});
+
+const ANTERIOR = join(TRABAJO, 'anterior');
+
+describe('ronda 1 · versión del manifiesto como ruta (C1)', () => {
+  it.each(['.', '..', 'en-curso.lock', 'CON', '1.0.0/../x', '1.0.0\\..\\x', '01.2.3', '1.2'])(
+    'version %j: BAD_PACKAGE y ningún rm fuera de actualizacion\\<v>',
+    async (version) => {
+      const m = montar();
+      m.nodos.get(join(UPD, 'manifest.json'))!.data = JSON.stringify({ version });
+      await actualizar(m.ctx);
+      expect(m.estado().result.steps[0]).toMatchObject({ code: 'BAD_PACKAGE', status: 'failed' });
+      const lock = join(TRABAJO, 'en-curso.lock');
+      for (const p of m.rms) {
+        const dentro = p.startsWith(TRABAJO + '/') || p.startsWith(TRABAJO + '\\');
+        expect(dentro || p === lock, `rm ${p}`).toBe(true);
+      }
+      expect(m.rms.filter((p) => p === lock)).toHaveLength(1); // solo el del final
+      expect(m.nodos.has(join(ADMIN, 'estado'))).toBe(true);
+      expect(instalaciones(m.ev)).toEqual([]);
+    },
+  );
+
+  it('un targetVersion hostil en el estado no borra nada fuera de actualizacion\\ al limpiar', async () => {
+    const m = montar({ hklm: DE });
+    m.poner(join(TRABAJO, 'dev.db.pre-update'), 'base-previa');
+    m.poner(exeDe(ANTERIOR, DE), 'exe-viejo');
+    m.poner(
+      ESTADO,
+      JSON.stringify({
+        schema: 1,
+        phase: 'installing',
+        startedAt: 'x',
+        fromVersion: DE,
+        targetVersion: '..',
+        result: null,
+      }),
+    );
+    await recuperar(m.ctx);
+    expect(m.rms).not.toContain(ADMIN);
+    expect(m.rms).not.toContain(join(TRABAJO, '..'));
+    expect(m.nodos.has(join(ADMIN, 'instaladores'))).toBe(true);
+  });
+});
+
+describe('ronda 1 · carpeta padre comprobada junto a cada lectura (C2a)', () => {
+  it('una junction en la carpeta de origen que aparece DESPUÉS del open: se rechaza y no queda copia', async () => {
+    const m = montar();
+    const o = join(UPD, 'manifest.json.sig');
+    m.hooks.alAbrir = () => m.junctions.set(UPD, 'D:/atacante');
+    await expect(
+      copiarSinEnlaces({
+        fs: m.ctx.fs,
+        realpath: m.ctx.realpath,
+        origen: o,
+        destino: join(TRABAJO, 'z'),
+        max: 10,
+      }),
+    ).rejects.toThrow(/carpeta real/);
+    expect(m.nodos.has(join(TRABAJO, 'z'))).toBe(false);
+  });
+  it('el fichero cambia de ino entre el open y la segunda lstat: se rechaza', async () => {
+    const m = montar();
+    const o = join(UPD, 'manifest.json.sig');
+    m.hooks.alAbrir = () => void (m.nodos.get(o)!.ino += 7);
+    await expect(
+      copiarSinEnlaces({
+        fs: m.ctx.fs,
+        realpath: m.ctx.realpath,
+        origen: o,
+        destino: join(TRABAJO, 'z'),
+        max: 10,
+      }),
+    ).rejects.toThrow(/cambió/);
+    expect(m.nodos.has(join(TRABAJO, 'z'))).toBe(false);
+  });
+  it('una junction en prisma que aparece entre dos escrituras de revertir: no se escribe más', async () => {
+    const m = montar({ instalador: { code: 2 } });
+    m.hooks.trasRename = (a) => {
+      if (basename(a) === 'dev.db') m.junctions.set(PRISMA, 'D:/atacante');
+    };
+    await actualizar(m.ctx);
+    expect(m.ev.filter((x) => x.startsWith('rename dev.db-wal'))).toEqual([]);
+    expect(m.ev.filter((x) => x.startsWith('copyfile'))).toEqual([]);
+    expect(m.estado().result).toMatchObject({ rolledBack: false });
+    expect(m.estado().result.steps.at(-1)).toMatchObject({ step: 'rollback', status: 'failed' });
+  });
+});
+
+describe('ronda 1 · el instalador anterior se copia y se ejecuta desde actualizacion\\anterior (I3)', () => {
+  it('si el instalador nuevo poda instaladores\\, revertir ejecuta exactamente la copia verificada', async () => {
+    const m = montar({ instalador: { code: 2 } });
+    const viejo = exeDe(join(ADMIN, 'instaladores'), DE);
+    m.cfg.alInstalar = () => void m.nodos.delete(viejo);
+    await actualizar(m.ctx);
+    expect(m.ejecutados).toEqual([exeDe(join(TRABAJO, A), A), exeDe(ANTERIOR, DE)]);
+    expect(m.estado().result).toMatchObject({ ok: false, rolledBack: true });
+  });
+  it('la verificación del anterior apunta a la copia, y el espacio cuenta su tamaño', async () => {
+    const m = montar();
+    await actualizar(m.ctx);
+    const rb = m.verifyArgs.find((a) => a.includes('--rollback'))!;
+    expect(rb[rb.indexOf('--package') + 1]).toBe(exeDe(ANTERIOR, DE));
+    const m2 = montar({ libre: 512 * MIB + 29 + 50 });
+    m2.nodos.get(exeDe(join(ADMIN, 'instaladores'), DE))!.data = 'x'.repeat(100); // sumado, ya no cabe
+    await actualizar(m2.ctx);
+    expect(m2.estado().result.steps[0].detail).toMatch(/espacio/);
+  });
+});
+
+describe('ronda 1 · lock anterior al arranque del sistema (I4)', () => {
+  it('con el PID vivo (reutilizado tras el reinicio) y el lock más viejo que el arranque, se pisa', async () => {
+    const m = montar();
+    m.ctx.inicioSistemaMs = 5000;
+    m.ctx.pidVivo = () => true;
+    m.poner(join(TRABAJO, 'en-curso.lock'), '555', { mtimeMs: 1000 });
+    await actualizar(m.ctx);
+    expect(m.estado()?.result?.ok).toBe(true);
+  });
+  it('con el PID vivo y el lock posterior al arranque, no se pisa', async () => {
+    const m = montar();
+    m.ctx.inicioSistemaMs = 5000;
+    m.ctx.pidVivo = () => true;
+    m.poner(join(TRABAJO, 'en-curso.lock'), '555', { mtimeMs: 9000 });
+    await actualizar(m.ctx);
+    expect(m.estado()).toBeNull();
+  });
+});
+
+describe('ronda 1 · invariantes de seguridad atadas (I5)', () => {
+  it('(a) verify-update solo recibe rutas de actualizacion\\, nunca de data\\updates', async () => {
+    const m = montar();
+    await actualizar(m.ctx);
+    expect(m.verifyArgs).toHaveLength(2);
+    const [nuevo, anterior] = m.verifyArgs as [string[], string[]];
+    const val = (a: string[], f: string) => a[a.indexOf(f) + 1];
+    expect(val(nuevo, '--manifest')).toBe(join(TRABAJO, A, 'manifest.json'));
+    expect(val(nuevo, '--sig')).toBe(join(TRABAJO, A, 'manifest.json.sig'));
+    expect(val(nuevo, '--package')).toBe(exeDe(join(TRABAJO, A), A));
+    expect(val(anterior, '--manifest')).toBe(join(ANTERIOR, 'manifest.json'));
+    expect(val(anterior, '--sig')).toBe(join(ANTERIOR, 'manifest.json.sig'));
+    expect(val(anterior, '--package')).toBe(exeDe(ANTERIOR, DE));
+    for (const a of m.verifyArgs) expect(a.join(' ')).not.toContain(UPD);
+  });
+  it('(b) revertir ejecuta exactamente la copia verificada de actualizacion\\anterior', async () => {
+    const m = montar({ instalador: { code: 2 } });
+    await actualizar(m.ctx);
+    expect(m.ejecutados.at(-1)).toBe(exeDe(ANTERIOR, DE));
+    expect(m.ejecutados.every((e) => !e.includes(UPD) && !e.includes(DATOS + '/'))).toBe(true);
+  });
+  it('(c) una junction en prisma plantada antes de revertir: no se escribe nada', async () => {
+    const m = montar({ instalador: { code: 2 } });
+    m.cfg.alInstalar = () => m.junctions.set(PRISMA, 'D:/atacante');
+    await actualizar(m.ctx);
+    expect(m.ev.filter((x) => x.startsWith('rename dev') || x.startsWith('copyfile'))).toEqual([]);
+    expect(m.estado().result.steps.at(-1)).toMatchObject({ step: 'rollback', status: 'failed' });
+  });
+  it('(d) la base guardada se copia con COPYFILE_EXCL: un dev.db plantado no se pisa', async () => {
+    const m = montar({ instalador: { code: 2 } });
+    m.hooks.trasRename = (a) => {
+      if (basename(a) === 'dev.db-wal') m.poner(join(PRISMA, 'dev.db'), 'plantado');
+    };
+    await actualizar(m.ctx);
+    expect(m.nodos.get(join(PRISMA, 'dev.db'))?.data).toBe('plantado');
+    expect(m.estado().result).toMatchObject({ rolledBack: false });
   });
 });
