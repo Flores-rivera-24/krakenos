@@ -48,7 +48,7 @@
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "24.19.0",
-    "autocannon": "8",
+    "autocannon": "9",
     "eslint": "^9.9.0",
     "knip": "5",
     "prettier": "^3.10.1",
