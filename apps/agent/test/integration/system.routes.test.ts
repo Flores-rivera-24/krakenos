@@ -293,15 +293,16 @@ describe('rutas de sistema', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    // En Windows el modo es `windows-service` y no hay camino de auto-actualización.
+    // En Windows el modo es `windows-service`: se actualiza por la tarea de SYSTEM del instalador.
     expect(body.mode).toBe(process.platform === 'win32' ? 'windows-service' : 'systemd');
-    expect(body.canSelfUpdate).toBe(process.platform !== 'win32');
+    expect(body.canSelfUpdate).toBe(true);
     expect(body.enabled).toBe(false); // sin repo configurado
     expect(body.inProgress).toBe(false);
     expect(body.inProgressSince).toBeNull();
     expect(body).toHaveProperty('lastResult');
     // El schema PODA lo que no declara: el campo tiene que llegar al navegador.
-    expect(body.helperReady).toBe(true);
+    // En el runner de Windows no existe la tarea que deja el instalador.
+    expect(body.helperReady).toBe(process.platform !== 'win32');
   });
 
   it('GET /api/system/update/plan exige autenticación (401 sin token)', async () => {

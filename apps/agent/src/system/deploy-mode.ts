@@ -14,7 +14,7 @@
  *  3. Presencia de `/.dockerenv` (lo crea el runtime de Docker) → `docker`.
  *  4. Por defecto `systemd` (bare-metal / servicio del SO).
  *
- * Solo `systemd` y `package` se auto-actualizan (`canAutoUpdate`); los demás devuelven el camino manual
+ * `systemd`, `package` y `windows-service` se auto-actualizan (`canAutoUpdate`); los demás devuelven el camino manual
  * que tengan (Docker: `compose pull`) o, si todavía no hay ninguno, lo declaran.
  */
 
@@ -43,9 +43,9 @@ export function detectDeployMode(probe: DeployModeProbe = {}): DeployMode {
   return exists('/.dockerenv') ? 'docker' : 'systemd';
 }
 
-/** ¿Puede el agente lanzar su propia actualización? En `systemd` (git) y `package` (manifiesto firmado). */
+/** ¿Puede el agente lanzar su propia actualización? `systemd` (git), `package` (helper de root) y `windows-service` (tarea de SYSTEM). */
 export function canAutoUpdate(mode: DeployMode): boolean {
-  return mode === 'systemd' || mode === 'package';
+  return mode === 'systemd' || mode === 'package' || mode === 'windows-service';
 }
 
 /** Comando manual sugerido para actualizar un despliegue Docker (US-190). */

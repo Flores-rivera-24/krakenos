@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DeployMode, UpdateStatus } from '@krakenos/types';
 import { describe, expect, it, vi } from 'vitest';
+import type { TaskState } from '../../src/system/windows-update.js';
 import type { UpdateChecker } from '../../src/system/update-check.js';
-import { UpdateService } from '../../src/modules/system/update.service.js';
+import { UpdateService, TASK_MISSING_MESSAGE } from '../../src/modules/system/update.service.js';
 
 function tmpVar(): string {
   return mkdtempSync(join(tmpdir(), 'krakenos-svc-'));
@@ -46,6 +47,8 @@ function make(opts: {
   spawnPid?: number;
   /** ¿Puede el agente usar el helper de root? (solo importa en modo `package`). */
   probeHelper?: () => Promise<boolean>;
+  /** Estado de la tarea de Windows (solo `windows-service`). */
+  readTaskState?: () => Promise<TaskState | null>;
 }) {
   const spawn = vi.fn(() => opts.spawnPid);
   const varDir = opts.varDir ?? tmpVar();
@@ -59,6 +62,7 @@ function make(opts: {
     now: opts.now,
     isProcessAlive: opts.isProcessAlive,
     probeHelper: opts.probeHelper,
+    readTaskState: opts.readTaskState,
   });
   return { service, spawn, varDir };
 }
@@ -124,17 +128,83 @@ describe('UpdateService.getPlan', () => {
     expect(plan.dockerCommand).toContain('docker compose pull');
   });
 
-  it.each(['windows-service'] as const)(
-    '%s: no se auto-actualiza y NO inventa un comando',
-    async (mode) => {
-      const { service } = make({ status: AVAILABLE, mode });
-      const plan = await service.getPlan();
-      expect(plan.mode).toBe(mode);
-      expect(plan.canSelfUpdate).toBe(false);
-      expect(plan.dockerCommand).toBeNull();
-      expect(plan.updateAvailable).toBe(true);
-    },
-  );
+  it('windows-service: canSelfUpdate true, helperReady según la sonda, sin comando docker', async () => {
+    const probe = vi.fn(async () => true);
+    const { service } = make({ status: AVAILABLE, mode: 'windows-service', probeHelper: probe });
+    const plan = await service.getPlan();
+    expect(plan.mode).toBe('windows-service');
+    expect(plan.canSelfUpdate).toBe(true);
+    expect(plan.dockerCommand).toBeNull();
+    expect(plan.helperReady).toBe(true);
+    expect(probe).toHaveBeenCalled();
+    const sin = make({
+      status: AVAILABLE,
+      mode: 'windows-service',
+      probeHelper: async () => false,
+    });
+    expect((await sin.service.getPlan()).helperReady).toBe(false);
+  });
+
+  it('windows-service: estado installing → inProgress con su startedAt', async () => {
+    const startedAt = '2026-11-25T10:00:00.000Z';
+    const { service } = make({
+      status: AVAILABLE,
+      mode: 'windows-service',
+      probeHelper: async () => true,
+      now: () => new Date(Date.parse(startedAt) + 60_000),
+      readTaskState: async () => ({
+        schema: 1,
+        phase: 'installing',
+        startedAt,
+        fromVersion: '1.0.0',
+        targetVersion: '1.1.0',
+        result: null,
+      }),
+    });
+    const plan = await service.getPlan();
+    expect(plan.inProgress).toBe(true);
+    expect(plan.inProgressSince).toBe(startedAt);
+  });
+
+  it('windows-service: lastResult = el más reciente entre update-result.json y el estado', async () => {
+    const varDir = tmpVar();
+    const res = (finishedAt: string, ok: boolean) => ({
+      ok,
+      rolledBack: false,
+      fromVersion: '1.0.0',
+      targetVersion: '1.1.0',
+      steps: [{ step: 'apply', status: ok ? 'ok' : 'failed' }],
+      finishedAt,
+    });
+    writeFileSync(
+      join(varDir, 'update-result.json'),
+      JSON.stringify(res('2026-11-25T09:00:00.000Z', false)),
+    );
+    const tarea = (finishedAt: string): TaskState => ({
+      schema: 1,
+      phase: 'done',
+      startedAt: '2026-11-25T08:00:00.000Z',
+      fromVersion: '1.0.0',
+      targetVersion: '1.1.0',
+      result: res(finishedAt, true) as never,
+    });
+    const nuevo = make({
+      status: AVAILABLE,
+      mode: 'windows-service',
+      varDir,
+      probeHelper: async () => true,
+      readTaskState: async () => tarea('2026-11-25T10:00:00.000Z'),
+    });
+    expect((await nuevo.service.getPlan()).lastResult?.ok).toBe(true);
+    const viejo = make({
+      status: AVAILABLE,
+      mode: 'windows-service',
+      varDir,
+      probeHelper: async () => true,
+      readTaskState: async () => tarea('2026-11-25T08:30:00.000Z'),
+    });
+    expect((await viejo.service.getPlan()).lastResult?.ok).toBe(false);
+  });
 
   it('refleja la ventana de mantenimiento válida y descarta la basura', async () => {
     const { service } = make({ status: AVAILABLE, window: '02:00-04:00' });
@@ -214,18 +284,52 @@ describe('UpdateService.apply', () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it.each(['windows-service'] as const)(
-    '%s: no lanza nada y lo dice (sin comando docker)',
-    async (mode) => {
-      const { service, spawn } = make({ status: AVAILABLE, mode });
-      const res = await service.apply(true);
-      expect(res.started).toBe(false);
-      expect(res.mode).toBe(mode);
-      expect(res.dockerCommand).toBeUndefined();
-      expect(res.message).toMatch(/todavía no se actualiza desde aquí/);
-      expect(spawn).not.toHaveBeenCalled();
-    },
-  );
+  it('windows-service: apply lanza el actualizador (sin comando docker)', async () => {
+    const { service, spawn } = make({
+      status: AVAILABLE,
+      mode: 'windows-service',
+      probeHelper: async () => true,
+      readTaskState: async () => null,
+    });
+    const res = await service.apply(true);
+    expect(res.started).toBe(true);
+    expect(res.dockerCommand).toBeUndefined();
+    expect(spawn).toHaveBeenCalledWith('1.1.0');
+  });
+
+  it('windows-service: sin tarea → TASK_MISSING_MESSAGE y no lanza', async () => {
+    const { service, spawn } = make({
+      status: AVAILABLE,
+      mode: 'windows-service',
+      probeHelper: async () => false,
+    });
+    const res = await service.apply(true);
+    expect(res.started).toBe(false);
+    expect(res.message).toBe(TASK_MISSING_MESSAGE);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('windows-service: con la tarea en curso, apply no lanza otro', async () => {
+    const startedAt = '2026-11-25T10:00:00.000Z';
+    const { service, spawn } = make({
+      status: AVAILABLE,
+      mode: 'windows-service',
+      probeHelper: async () => true,
+      now: () => new Date(Date.parse(startedAt) + 60_000),
+      readTaskState: async () => ({
+        schema: 1,
+        phase: 'installing',
+        startedAt,
+        fromVersion: '1.0.0',
+        targetVersion: '1.1.0',
+        result: null,
+      }),
+    });
+    const res = await service.apply(true);
+    expect(res.started).toBe(false);
+    expect(res.message).toMatch(/en curso/i);
+    expect(spawn).not.toHaveBeenCalled();
+  });
 
   it('package: se auto-actualiza y lanza el actualizador (sin comando docker)', async () => {
     const { service, spawn } = make({

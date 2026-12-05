@@ -67,6 +67,9 @@ const FORWARD_STEPS = ['backup', 'fetch', 'apply', 'migrate', 'restart', 'health
 /** Modo paquete: el `.deb`/pacman migra y reinicia por su cuenta al instalarse. */
 export const PACKAGE_STEPS = ['backup', 'fetch', 'apply', 'healthcheck'] as const;
 
+/** Windows: la tarea de SYSTEM instala, comprueba y revierte; el agente solo prepara y pide. */
+export const WINDOWS_STEPS = ['backup', 'fetch', 'apply'] as const;
+
 /**
  * Orquesta una actualización a `targetVersion`. Nunca lanza: siempre devuelve un
  * `UpdateResult` con el detalle por paso (para escribirlo a disco y mostrarlo).
