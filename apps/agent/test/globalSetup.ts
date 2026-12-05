@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,10 @@ export default function setup(): () => void {
   const agentRoot = resolve(here, '..');
   const dbPath = resolve(agentRoot, 'prisma/test.db');
 
-  if (existsSync(dbPath)) rmSync(dbPath);
+  // También los auxiliares de SQLite: un WAL huérfano de una pasada muerta a medias se
+  // reproduciría sobre la base nueva.
+  const dbFiles = ['', '-wal', '-shm', '-journal'].map((suf) => dbPath + suf);
+  for (const f of dbFiles) rmSync(f, { force: true });
 
   // La base es nueva, así que no habrá copia previa; el directorio es un temporal
   // por si acaso, para no dejar un `var/` en el árbol.
@@ -35,6 +38,6 @@ export default function setup(): () => void {
   }
 
   return () => {
-    if (existsSync(dbPath)) rmSync(dbPath);
+    for (const f of dbFiles) rmSync(f, { force: true });
   };
 }

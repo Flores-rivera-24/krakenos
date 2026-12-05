@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
-  chmodSync,
   closeSync,
   constants,
   fchmodSync,
@@ -69,10 +68,15 @@ export function assertNotSymlink(path: string): void {
 export function writeTempFile(path: string, data: string | Buffer, mode: number): string {
   const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString('hex')}.tmp`);
   try {
-    writeFileSync(tmp, data, { flag: 'wx', mode });
-    // `mode` queda recortado por el umask del proceso: se fija el final explícitamente.
-    // El temporal es nuestro (O_EXCL), así que `chmod` por ruta no puede seguir un enlace.
-    chmodSync(tmp, mode);
+    // `mode` queda recortado por el umask del proceso: se fija el final explícitamente,
+    // por el descriptor ya abierto (O_EXCL: el fichero es nuestro) y no por ruta.
+    const fd = openSync(tmp, 'wx', mode);
+    try {
+      writeFileSync(fd, data);
+      fchmodSync(fd, mode);
+    } finally {
+      closeSync(fd);
+    }
   } catch (err) {
     removeQuietly(tmp);
     throw err;
@@ -108,7 +112,11 @@ export function removeQuietly(path: string): void {
   }
 }
 
-/** `fs.constants.O_NOFOLLOW`, que no existe en Windows (allí no hay enlaces que seguir así). */
+/**
+ * `fs.constants.O_NOFOLLOW`, que no existe en Windows: allí `?? 0` degrada a una apertura
+ * que SÍ sigue enlaces simbólicos (Windows los tiene). Hoy solo lo usa `tlsGroup`, del
+ * instalador de Linux; quien lo llame desde Windows no tiene esta protección.
+ */
 const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 
 /**

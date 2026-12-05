@@ -189,4 +189,37 @@ describe('MotionService (US-186)', () => {
     await service.tick(new Date());
     expect(events).toHaveLength(0);
   });
+
+  it('un barrido que falla por la misma causa avisa una sola vez; otra causa o recaída vuelve a avisar', async () => {
+    vi.useFakeTimers();
+    const cameras = new FakeCameras();
+    let causa: Error | null = new Error('fichero de cámaras dañado');
+    cameras.listCameras = async () => {
+      if (causa) throw causa;
+      return CAMS;
+    };
+    const { service } = build(cameras, () => 0);
+    await service.setConfig('cam-1', { enabled: true });
+    const warn = vi.spyOn(app.log, 'warn').mockImplementation(() => {});
+    const avisos = () => warn.mock.calls.filter((c) => String(c[1]).includes('falló')).length;
+    try {
+      service.start();
+      await vi.advanceTimersByTimeAsync(5_000 * 4);
+      expect(avisos()).toBe(1); // misma causa N veces → un aviso
+
+      causa = new Error('otra causa distinta');
+      await vi.advanceTimersByTimeAsync(5_000 * 2);
+      expect(avisos()).toBe(2); // causa nueva → avisa
+
+      causa = null;
+      await vi.advanceTimersByTimeAsync(5_000); // recupera
+      causa = new Error('otra causa distinta');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(avisos()).toBe(3); // recuperó y volvió a fallar → avisa
+    } finally {
+      service.stop();
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

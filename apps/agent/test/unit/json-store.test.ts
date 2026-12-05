@@ -72,6 +72,14 @@ describe('FileJsonStore', () => {
     expect(new Set(all.map((i) => i.id)).size).toBe(50);
   });
 
+  it('un JSON válido que no es un array se trata como corrupto (no se devuelve tal cual)', async () => {
+    await writeFile(path, '{}', 'utf8');
+    const store = new FileJsonStore<Item>(path);
+    await expect(store.list()).rejects.toBeInstanceOf(CorruptJsonStoreError);
+    await expect(store.upsert({ id: 'a', v: 1 })).rejects.toBeInstanceOf(CorruptJsonStoreError);
+    expect(await readFile(path, 'utf8')).toBe('{}');
+  });
+
   it('JSON corrupto no se traga: lanza CorruptJsonStoreError y no sobrescribe (US-52)', async () => {
     const corrupt = '{ esto no es json válido';
     await writeFile(path, corrupt, 'utf8');

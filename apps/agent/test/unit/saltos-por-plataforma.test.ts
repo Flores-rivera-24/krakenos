@@ -145,7 +145,7 @@ const LISTA: Record<string, Entrada> = {
     motivo: `${MODOS}: el modo 0600 de la clave (el cifrado y su reutilización sí se comprueban).`,
   },
   'unit/secure-fs.test.ts': {
-    saltos: 2,
+    saltos: 3,
     motivo: `${MODOS}; no hay umask ni O_NOFOLLOW sobre el descriptor.`,
   },
   'unit/setup-token-file.test.ts': {
@@ -156,7 +156,7 @@ const LISTA: Record<string, Entrada> = {
 };
 
 /** Valor medido al crear el gate; si cambia la lista, cambia esto a propósito. */
-const TOTAL_MEDIDO = { ficherosConSalto: 20, saltos: 32, soloPosix: 8 };
+const TOTAL_MEDIDO = { ficherosConSalto: 20, saltos: 33, soloPosix: 8 };
 
 const WIN = String.raw`['"]win32['"]`;
 const ARGS = String.raw`(?:[^()]|\([^()]*\))*?`;
