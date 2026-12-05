@@ -23,6 +23,12 @@ vi.mock('@/lib/api', () => ({
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('@/store/toast.store', () => ({ toast: toastMock }));
 
+const restoreMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/system-backup', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  restoreBackup: restoreMock,
+}));
+
 import { SystemBackupCard } from '@/components/settings/SystemBackupCard';
 
 const OFF: AutoBackupStatus = {
@@ -232,5 +238,53 @@ describe('SystemBackupCard: recarga fallida con el estado ya leído', () => {
     expect(
       screen.queryByText('No se pudo leer el estado de las copias automáticas.'),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('SystemBackupCard: la restauración no deja secretos en pantalla', () => {
+  const preparar = async () => {
+    apiMock.get.mockReset().mockResolvedValue(OFF);
+    toastMock.success.mockReset();
+    toastMock.error.mockReset();
+    restoreMock.mockReset();
+    const { container } = render(<SystemBackupCard />);
+    await screen.findByLabelText('Frecuencia');
+    const rpass = container.querySelector<HTMLInputElement>('#bk-rpass')!;
+    const confirmar = screen.getByRole('textbox', { name: /Para continuar, escribe\s+RESTAURAR/ });
+    const archivo = container.querySelector<HTMLInputElement>('#bk-file')!;
+    const boton = screen.getByRole('button', { name: 'Restaurar copia' });
+    const rellenar = () => {
+      fireEvent.change(rpass, { target: { value: 'contrasena-larga-1' } });
+      fireEvent.change(confirmar, { target: { value: 'RESTAURAR' } });
+    };
+    fireEvent.change(archivo, {
+      target: { files: [new File(['x'], 'copia.kbk', { type: 'application/octet-stream' })] },
+    });
+    rellenar();
+    return { rpass, confirmar, boton, rellenar };
+  };
+
+  it('tras un fallo vacía contraseña y confirmación y conserva el archivo', async () => {
+    const { rpass, confirmar, boton, rellenar } = await preparar();
+    restoreMock.mockRejectedValue(new Error('contraseña incorrecta'));
+    fireEvent.click(boton);
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    await waitFor(() => expect(rpass).toHaveValue(''));
+    expect(confirmar).toHaveValue('');
+    // El archivo sigue elegido: basta con reescribir contraseña y confirmación.
+    expect(boton).toBeDisabled();
+    rellenar();
+    expect(boton).toBeEnabled();
+  });
+
+  it('tras restaurar vacía contraseña y confirmación', async () => {
+    const { rpass, confirmar, boton } = await preparar();
+    restoreMock.mockResolvedValue({ staged: 3 });
+    fireEvent.click(boton);
+
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalled());
+    await waitFor(() => expect(rpass).toHaveValue(''));
+    expect(confirmar).toHaveValue('');
   });
 });
