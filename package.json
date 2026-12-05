@@ -47,7 +47,7 @@
     "@playwright/test": "1.65.1",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
-    "@types/node": "24.19.0",
+    "@types/node": "26.6.6",
     "autocannon": "8",
     "eslint": "^9.9.0",
     "knip": "5",
