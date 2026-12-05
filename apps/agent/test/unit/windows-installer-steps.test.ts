@@ -38,6 +38,7 @@ function fakeRun(
   const rehechas = new Set<string>();
   const conDueno = new Set<string>();
   const conServicio = new Map<string, string>();
+  const denegadas = new Map<string, string>();
   let pendiente = false; // HKLM\\SOFTWARE\\KrakenOS\\CaPendienteRotar
   return async (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
     const linea = [cmd, ...args].join(' ');
@@ -46,6 +47,8 @@ function fakeRun(
     const sidServicio = /\*(S-1-5-80[-\d]+):/.exec(linea)?.[1];
     if (cmd === 'icacls' && args[1] === '/grant:r' && sidServicio)
       conServicio.set(args[0] as string, sidServicio);
+    if (cmd === 'icacls' && args[1] === '/deny')
+      denegadas.set(args[0] as string, /\*(S-[-\d]+):/.exec(args[2] ?? '')?.[1] ?? '');
     if (cmd === 'icacls' && args[1] === '/setowner') conDueno.add(args[0] as string);
     const rehecha = /SetAccessControl\('([^']*)'/.exec(linea)?.[1];
     if (rehecha) rehechas.add(rehecha);
@@ -77,6 +80,7 @@ function fakeRun(
         // Las subcarpetas de KrakenOS-admin reciben SYSTEM y Administradores heredadas hasta rehacer su DACL.
         `S-1-5-18|FullControl|Allow|${/KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False'}`,
         `S-1-5-32-544|FullControl|Allow|${/KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False'}`,
+        ...(denegadas.has(dir) ? [`${denegadas.get(dir)}|Delete|Deny|False`] : []),
         ...(conServicio.has(dir)
           ? [
               ...(/(tls|estado)$/.test(dir)
@@ -1296,6 +1300,13 @@ describe('runInstall', () => {
     expect(i('node-')).toBeLessThan(i(' install'));
     const grant = i('/grant:r *S-1-5-80');
     expect(i(`${join(admin, 'estado')} /grant:r`)).toBeGreaterThan(grant);
+    // el servicio no puede renombrar ni borrar data\\ y prisma\\: tras darle acceso y antes de arrancarlo
+    const deny = i(`${join('C:', 'ProgramData', 'KrakenOS', 'prisma')} /deny *S-1-5-80`);
+    expect(deny).toBeGreaterThan(grant);
+    expect(i(`${join('C:', 'ProgramData', 'KrakenOS', 'data')} /deny *S-1-5-80`)).toBeGreaterThan(
+      grant,
+    );
+    expect(deny).toBeLessThan(i(' start'));
     expect(i("RegisterTask('Actualizar'")).toBeGreaterThan(i(`${join(admin, 'estado')} /grant:r`));
     expect(i("RegisterTask('Recuperar'")).toBeGreaterThan(i("RegisterTask('Actualizar'"));
     expect(i("RegisterTask('Recuperar'")).toBeLessThan(i(' start'));

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
-import { adminDirOf, checkTaskSddl, grantStateAccess, installTaskNode, keepInstaller, prepareAdminDir, registerUpdateTasks, taskSddl, updateTaskXml } from '../../../../packaging/windows/installer/update-setup.mjs';
+import { adminDirOf, checkTaskSddl, denyServiceDelete, grantStateAccess, installTaskNode, keepInstaller, prepareAdminDir, registerUpdateTasks, taskSddl, updateTaskXml } from '../../../../packaging/windows/installer/update-setup.mjs';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { uninstallAll } from '../../../../packaging/windows/installer/steps.mjs';
@@ -88,10 +88,11 @@ const heredan = (dir: string, rehechas: Set<string>) =>
   /KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False';
 function fakeRun(
   ev: Ev[],
-  opt: { dueno?: string; marca?: boolean; sddl?: string; code?: number } = {},
+  opt: { dueno?: string; marca?: boolean; sddl?: string; code?: number; ignoraDeny?: boolean } = {},
 ) {
   const envs: Record<string, string>[] = [];
   const rehechas = new Set<string>();
+  const denegadas = new Map<string, string>();
   const run = async (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
     const linea = [cmd, ...args].join(' ');
     ev.push(linea);
@@ -102,6 +103,8 @@ function fakeRun(
         : { code: 1, stdout: '' };
     if (cmd === 'powershell.exe' && linea.includes('RegisterTask'))
       return { code: opt.code ?? 0, stdout: `SDDL:${opt.sddl ?? o?.env?.KR_SDDL}` };
+    if (cmd === 'icacls' && args[1] === '/deny' && !opt.ignoraDeny)
+      denegadas.set(args[0] as string, /\*(S-[-\d]+):/.exec(args[2] ?? '')?.[1] ?? '');
     const rehecha = /SetAccessControl\('([^']*)'/.exec(linea)?.[1];
     if (rehecha) rehechas.add(rehecha);
     if (cmd === 'powershell.exe') {
@@ -117,6 +120,7 @@ function fakeRun(
           // Una subcarpeta (estado\\) recibe SYSTEM y Administradores HEREDADAS hasta que se rehace su DACL.
           `S-1-5-18|FullControl|Allow|${heredan(dir, rehechas)}`,
           `S-1-5-32-544|FullControl|Allow|${heredan(dir, rehechas)}`,
+          ...(denegadas.has(dir) ? [`${denegadas.get(dir)}|Delete|Deny|False`] : []),
           ...(/estado$/.test(dir) && ev.some((l) => l.includes('/grant:r') && l.includes(SID))
             ? [`${SID}|ReadAndExecute, Synchronize|Allow|False`]
             : []),
@@ -260,6 +264,43 @@ describe('grantStateAccess', () => {
     expect(dacl).toBeGreaterThan(-1);
     expect(grant).toBeGreaterThan(dacl);
     expect(ev.some((l) => l.includes('GetAccessControl'))).toBe(true);
+  });
+});
+
+describe('denyServiceDelete', () => {
+  const DATOS = join(PD, 'KrakenOS');
+  it('el servicio no puede borrar ni renombrar data\\ ni prisma\\ (solo esos objetos, sin herencia) y se verifica', async () => {
+    const ev: Ev[] = [];
+    await denyServiceDelete({
+      dataDir: DATOS,
+      serviceSid: SID,
+      run: fakeRun(ev).run,
+      fs: fakeFs(ev),
+    });
+    for (const sub of ['data', 'prisma']) {
+      const d = join(DATOS, sub);
+      const deny = ev.indexOf(`icacls ${d} /deny *${SID}:(DE)`);
+      expect(ev.indexOf(`mkdir -p ${d}`), `mkdir ${sub}`).toBeGreaterThan(-1);
+      expect(deny).toBeGreaterThan(ev.indexOf(`mkdir -p ${d}`));
+      expect(
+        ev.findIndex((l, i) => i > deny && l.includes(`GetAccessControl('${d}'`)),
+      ).toBeGreaterThan(-1);
+    }
+    // sin /T ni flags de herencia: ni el contenido ni la raíz
+    expect(ev.filter((l) => l.includes('/deny')).every((l) => !/\/T\b|\(OI\)|\(CI\)/.test(l))).toBe(
+      true,
+    );
+  });
+  it('si la denegación no queda en la ACL, aborta', async () => {
+    const ev: Ev[] = [];
+    await expect(
+      denyServiceDelete({
+        dataDir: DATOS,
+        serviceSid: SID,
+        run: fakeRun(ev, { ignoraDeny: true }).run,
+        fs: fakeFs(ev),
+      }),
+    ).rejects.toThrow(/denegación/);
   });
 });
 

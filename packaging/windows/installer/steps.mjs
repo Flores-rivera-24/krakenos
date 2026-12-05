@@ -10,6 +10,7 @@ import { basename, dirname, join, win32 } from 'node:path';
 import { msg } from './mensajes.mjs';
 import {
   adminDirOf,
+  denyServiceDelete,
   grantStateAccess,
   installTaskNode,
   keepInstaller,
@@ -962,6 +963,7 @@ export async function runInstall(d) {
     antesDeArrancar: async () => {
       const serviceSid = virtualAccountSid(SERVICE);
       await grantServiceAccess({ dataDir, serviceSid, run });
+      await denyServiceDelete({ dataDir, serviceSid, run, fs });
       await grantStateAccess({ adminDir, serviceSid, run });
       await registerUpdateTasks({ installDir, adminDir, nodeExe: nodeTarea, serviceSid, run });
     },

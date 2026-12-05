@@ -95,6 +95,30 @@ export async function grantStateAccess({ adminDir, serviceSid, run }) {
   await verificarAcl(run, estado, BASE, { [serviceSid]: /ReadAndExecute/ });
 }
 
+/**
+ * El servicio tiene Modificar sobre el CONTENIDO de `data\` y `prisma\` (herencia de la raíz), y con ello DELETE
+ * sobre las propias carpetas: podría renombrarlas y poner en su lugar una junction mientras SYSTEM actualiza o
+ * revierte. Se le niega DELETE sobre esos dos objetos (ACE de denegación SIN herencia: solo la carpeta; el contenido
+ * sigue siendo suyo). El agente nunca renombra ni borra esas carpetas (solo ficheros y `data\updates`).
+ * Las carpetas las crea el instalador (SYSTEM) si faltan, para que la denegación esté desde el primer arranque.
+ */
+export async function denyServiceDelete({ dataDir, serviceSid, run, fs }) {
+  for (const sub of ['data', 'prisma']) {
+    const dir = join(dataDir, sub);
+    await fs.mkdir(dir, { recursive: true });
+    await ok(run, 'icacls', [dir, '/deny', `*${serviceSid}:(DE)`]);
+    const d = dir.replaceAll("'", "''");
+    const { stdout } = await ok(run, 'powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `[System.IO.Directory]::GetAccessControl('${d}').GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value + '|' + $_.FileSystemRights + '|' + $_.AccessControlType + '|' + $_.IsInherited }`,
+    ]);
+    const hay = stdout.split(/\r?\n/).some((l) => l.trim() === `${serviceSid}|Delete|Deny|False`);
+    if (!hay) throw new Error(`la denegación de borrar ${dir} no quedó en su ACL`);
+  }
+}
+
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 /**
