@@ -110,6 +110,8 @@ export class MotionService {
   private readonly events: MotionEvent[] = [];
   /** Marca del último sondeo de eventos nativos (US-214). */
   private lastPollMs: number | null = null;
+  /** Causa del último barrido fallido: se avisa una vez por causa, no cada ciclo. */
+  private lastTickError: string | null = null;
 
   constructor(
     private readonly app: FastifyInstance,
@@ -298,9 +300,16 @@ export class MotionService {
     if (this.loop) return;
     this.loop = createTickLoop({
       intervalMs: this.intervalMs,
-      tick: () => this.tick(),
-      onError: (err) =>
-        this.app.log.warn({ err }, '[motion] el barrido de movimiento falló; se omite este ciclo'),
+      tick: async () => {
+        await this.tick();
+        this.lastTickError = null; // recuperado: la próxima caída vuelve a avisar
+      },
+      onError: (err) => {
+        const causa = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        if (causa === this.lastTickError) return;
+        this.lastTickError = causa;
+        this.app.log.warn({ err }, '[motion] el barrido de movimiento falló; se omite este ciclo');
+      },
       // El caso que motivó el guard (AUD3-18): barrido cada 5 s invocando ffmpeg
       // en serie por cámara. Con una cámara lenta esto se ve en el log en vez de
       // apilar procesos en silencio.
