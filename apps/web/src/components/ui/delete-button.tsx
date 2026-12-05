@@ -92,7 +92,7 @@ export function DeleteButton({
   const handle = async () => {
     if (pending) return;
     setPending(true);
-    setArmado(false);
+    desarmar(); // devuelve el foco al botón principal si estaba en «Confirmar»
     try {
       await onDelete();
     } finally {
