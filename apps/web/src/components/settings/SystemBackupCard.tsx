@@ -51,9 +51,12 @@ export function SystemBackupCard() {
       toast.success(t('backup.restorePrepared', { staged }));
       setRestoreFile(null);
       setRestorePass('');
+      setRestoreConfirm('');
       if (fileInput.current) fileInput.current.value = '';
     } catch (err) {
       toast.error(describeError(err, t('backup.restoreError')));
+      setRestorePass('');
+      setRestoreConfirm('');
     } finally {
       setRestoreBusy(false);
     }
