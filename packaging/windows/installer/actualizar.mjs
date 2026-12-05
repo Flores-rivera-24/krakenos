@@ -1,0 +1,453 @@
+/**
+ * `node actualizar.mjs [--recuperar]`: lo ejecutan como SYSTEM las tareas `\KrakenOS\Actualizar` y
+ * `\KrakenOS\Recuperar`, con `KrakenOS-admin\bin\node-<sha12>.exe`. Vive en `Program Files` y SOLO usa
+ * `import` estáticos (el instalador sobrescribe estos ficheros mientras corre).
+ *
+ * SYSTEM no ejecuta ni escribe nada que el servicio pueda modificar: la «petición» son los ficheros que
+ * deja el agente en `<datos>\data\updates` (hostiles: se copian sin enlaces a `KrakenOS-admin` y solo se usa
+ * la copia). La única escritura de SYSTEM en `<datos>` es restaurar `prisma\dev.db` con el servicio parado.
+ * El estado (`estado\actualizacion.json`) lo lee el agente, que no puede escribirlo.
+ */
+import { spawn } from 'node:child_process';
+import { appendFileSync, constants as FS, readFileSync, realpathSync } from 'node:fs';
+import * as fsp from 'node:fs/promises';
+import { get as httpsGet } from 'node:https';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { entornoSeguro, MARCA_HKLM, stopService, waitHealthy } from './steps.mjs';
+import { carpetaReal, copiarSinEnlaces, escribirEstado } from './actualizar-fs.mjs';
+import { adminDirOf } from './update-setup.mjs';
+
+export { carpetaReal, copiarSinEnlaces, escribirEstado };
+
+export const INSTALADOR_MAX_MS = 15 * 60_000;
+export const SALUD_TRAS_INSTALAR_MS = 120_000;
+export const SALUD_AL_RECUPERAR_MS = 5 * 60_000;
+const MIB = 1024 * 1024;
+const MAX_MANIFIESTO = 256 * 1024;
+const MAX_FIRMA = 1024;
+const MAX_EXE = 512 * MIB;
+const MAX_BASE = 8 * 1024 * MIB;
+const MARGEN_LIBRE = 512 * MIB;
+const VERSION_SEGURA = /^[0-9A-Za-z.+-]{1,64}$/;
+
+const recortar = (s) => String(s).slice(0, 300);
+const rutaInstalador = (dir, v) => join(dir, `KrakenOS-Setup-${v}-x64.exe`);
+
+export async function leerVersionInstalada(run) {
+  const r = await run('reg.exe', ['query', MARCA_HKLM, '/v', 'Version']);
+  if (r.code !== 0) return null;
+  return /Version\s+REG_SZ\s+([0-9A-Za-z.+-]+)/i.exec(r.stdout)?.[1] ?? null;
+}
+
+export async function leerPuerto(fs, installDir) {
+  const xml = await fs.readFile(join(installDir, 'service', 'KrakenOS-service.xml'), 'utf8');
+  const m = /<env name="PORT" value="(\d+)"\s*\/>/.exec(xml);
+  if (!m) throw new Error('el XML del servicio no trae PORT');
+  return Number(m[1]);
+}
+
+const rutas = (ctx) => {
+  const trabajo = join(ctx.adminDir, 'actualizacion');
+  return {
+    trabajo,
+    anterior: join(trabajo, 'anterior'),
+    lock: join(trabajo, 'en-curso.lock'),
+    base: join(trabajo, 'dev.db.pre-update'),
+    estadoDir: join(ctx.adminDir, 'estado'),
+    instaladores: join(ctx.adminDir, 'instaladores'),
+    updates: join(ctx.dataDir, 'data', 'updates'),
+    prisma: join(ctx.dataDir, 'prisma'),
+  };
+};
+
+async function leerEstado(ctx) {
+  try {
+    return JSON.parse(
+      await ctx.fs.readFile(join(rutas(ctx).estadoDir, 'actualizacion.json'), 'utf8'),
+    );
+  } catch {
+    return null;
+  }
+}
+
+const resultado = (ctx, estado, ok, rolledBack, steps) => ({
+  ok,
+  rolledBack,
+  fromVersion: estado.fromVersion,
+  targetVersion: estado.targetVersion,
+  steps,
+  finishedAt: ctx.now().toISOString(),
+});
+
+const terminar = (ctx, estado, result) =>
+  escribirEstado(ctx.fs, rutas(ctx).estadoDir, { ...estado, phase: 'done', result });
+
+const fase = (ctx, estado, phase) => {
+  estado.phase = phase;
+  return escribirEstado(ctx.fs, rutas(ctx).estadoDir, estado);
+};
+
+/** Ejecuta un instalador con tope; si se cuelga, mata el árbol. Devuelve el código (o `null` si venció). */
+async function correrInstalador(ctx, exe) {
+  const r = await ctx.run(exe, ['/S'], { cwd: ctx.adminDir, timeoutMs: INSTALADOR_MAX_MS });
+  if (r.timedOut) {
+    ctx.log(`el instalador no terminó en ${INSTALADOR_MAX_MS} ms: se mata el árbol`);
+    await ctx.run('taskkill.exe', ['/T', '/F', '/PID', String(r.pid)]);
+    return null;
+  }
+  return r.code;
+}
+
+const sana = async (ctx, ms) => {
+  try {
+    await waitHealthy(await leerPuerto(ctx.fs, ctx.installDir), ms, ctx.get, {
+      https: true,
+      intervalMs: 1000,
+    });
+    return true;
+  } catch (e) {
+    ctx.log(`no sana: ${e.message}`);
+    return false;
+  }
+};
+
+export async function revertir(ctx, estado, pasos = []) {
+  const { fs } = ctx;
+  const r = rutas(ctx);
+  await fase(ctx, estado, 'rolling-back');
+  let detalle = null;
+  try {
+    const serviceExe = join(ctx.installDir, 'service', 'KrakenOS-service.exe');
+    await stopService({ serviceExe, run: ctx.run, sleep: ctx.sleep });
+    carpetaReal(ctx.realpath, r.prisma);
+    const ts = ctx.now().toISOString().replace(/\D/g, '');
+    for (const f of ['dev.db', 'dev.db-wal', 'dev.db-shm'])
+      await fs
+        .rename(join(r.prisma, f), join(r.prisma, `${f}.antes-de-revertir-${ts}`))
+        .catch((e) => {
+          if (e.code !== 'ENOENT') throw e;
+        });
+    await fs.copyFile(r.base, join(r.prisma, 'dev.db'), FS.COPYFILE_EXCL);
+    const code = await correrInstalador(ctx, rutaInstalador(r.instaladores, estado.fromVersion));
+    if (code !== 0) throw new Error(`el instalador anterior salió con ${code}`);
+    if ((await leerVersionInstalada(ctx.run)) !== estado.fromVersion)
+      throw new Error('la versión anterior no quedó anotada');
+    if (!(await sana(ctx, SALUD_TRAS_INSTALAR_MS))) throw new Error('la anterior no arrancó');
+  } catch (e) {
+    detalle = recortar(e.message);
+  }
+  const paso = detalle
+    ? { step: 'rollback', status: 'failed', detail: detalle }
+    : { step: 'rollback', status: 'ok' };
+  await terminar(ctx, estado, resultado(ctx, estado, false, !detalle, [...pasos, paso]));
+}
+
+export async function recuperar(ctx) {
+  const estado = await leerEstado(ctx);
+  if (!estado || estado.phase === 'done') return;
+  if (estado.phase === 'verifying') {
+    const paso = { step: 'rollback', status: 'ok', code: 'STILL_INSTALLED' };
+    return terminar(ctx, estado, resultado(ctx, estado, false, false, [paso]));
+  }
+  if (estado.phase === 'installing' || estado.phase === 'checking') {
+    if (
+      (await leerVersionInstalada(ctx.run)) === estado.targetVersion &&
+      (await sana(ctx, SALUD_AL_RECUPERAR_MS))
+    ) {
+      await terminar(
+        ctx,
+        estado,
+        resultado(ctx, estado, true, false, [{ step: 'apply', status: 'ok' }]),
+      );
+      return limpiar(ctx);
+    }
+  }
+  await revertir(ctx, estado, [
+    { step: 'apply', status: 'failed', detail: 'la actualización se interrumpió' },
+  ]);
+  return limpiar(ctx);
+}
+
+async function limpiar(ctx) {
+  const r = rutas(ctx);
+  const v = (await leerEstado(ctx))?.targetVersion;
+  for (const d of [v && VERSION_SEGURA.test(v) ? join(r.trabajo, v) : null, r.anterior, r.base])
+    if (d) await ctx.fs.rm(d, { recursive: true, force: true }).catch(() => {});
+}
+
+/** `en-curso.lock` con `wx` y el PID; el de un PID muerto se pisa. `false` si lo tiene alguien vivo. */
+async function tomarLock(ctx) {
+  const { fs } = ctx;
+  const lock = rutas(ctx).lock;
+  for (let intento = 0; intento < 2; intento++) {
+    try {
+      const h = await fs.open(lock, 'wx');
+      await h.writeFile(String(ctx.pid));
+      await h.close();
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const pid = Number(await fs.readFile(lock, 'utf8').catch(() => ''));
+      if (pid && ctx.pidVivo(pid)) return false;
+      await fs.rm(lock, { force: true });
+    }
+  }
+  return false;
+}
+
+export async function conLock(ctx, fn) {
+  if (!(await tomarLock(ctx))) return ctx.log('ya hay una actualización en curso');
+  try {
+    await fn();
+  } finally {
+    await ctx.fs.rm(rutas(ctx).lock, { force: true }).catch(() => {});
+  }
+}
+
+export const recuperarTarea = (ctx) => conLock(ctx, () => recuperar(ctx));
+
+export async function actualizar(ctx) {
+  return conLock(ctx, async () => {
+    const { fs } = ctx;
+    const r = rutas(ctx);
+    const previo = await leerEstado(ctx);
+    if (previo && previo.phase !== 'done') return recuperar(ctx);
+    try {
+      await fs.lstat(join(r.updates, 'manifest.json'));
+    } catch {
+      return ctx.log('sin petición');
+    }
+    const hklm = await leerVersionInstalada(ctx.run);
+    const estado = {
+      schema: 1,
+      phase: 'verifying',
+      startedAt: ctx.now().toISOString(),
+      fromVersion: hklm ?? 'desconocida',
+      targetVersion: null,
+      result: null,
+    };
+    const rechazar = async (code, detail) => {
+      ctx.log(`rechazada: ${code} ${detail}`);
+      await terminar(
+        ctx,
+        estado,
+        resultado(ctx, estado, false, false, [
+          { step: 'apply', status: 'failed', code, detail: recortar(detail) },
+        ]),
+      );
+      return limpiar(ctx);
+    };
+    try {
+      for (const d of [ctx.dataDir, join(ctx.dataDir, 'data'), r.updates, r.prisma])
+        carpetaReal(ctx.realpath, d);
+    } catch (e) {
+      return rechazar('INSTALL_REFUSED', e.message);
+    }
+    const cp = (origen, destino, max) => copiarSinEnlaces({ fs, origen, destino, max });
+    let version;
+    let dirV;
+    let manifiesto;
+    let firma;
+    try {
+      await fs.rm(r.anterior, { recursive: true, force: true });
+      await fs.mkdir(r.anterior, { recursive: true });
+      // La versión sale del manifiesto leído desde la COPIA; el fichero firmado lo valida `verify-update`.
+      const tmp = join(r.trabajo, 'peticion');
+      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.mkdir(tmp, { recursive: true });
+      await cp(join(r.updates, 'manifest.json'), join(tmp, 'manifest.json'), MAX_MANIFIESTO);
+      await cp(join(r.updates, 'manifest.json.sig'), join(tmp, 'manifest.json.sig'), MAX_FIRMA);
+      version = /"version"\s*:\s*"([^"]+)"/.exec(
+        await fs.readFile(join(tmp, 'manifest.json'), 'utf8'),
+      )?.[1];
+      if (!version || !VERSION_SEGURA.test(version))
+        throw new Error('el manifiesto no trae versión');
+      dirV = join(r.trabajo, version);
+      await fs.rm(dirV, { recursive: true, force: true });
+      await fs.rename(tmp, dirV);
+      manifiesto = join(dirV, 'manifest.json');
+      firma = join(dirV, 'manifest.json.sig');
+    } catch (e) {
+      return rechazar('BAD_PACKAGE', `la petición no se pudo copiar: ${e.message}`);
+    }
+    estado.targetVersion = version;
+    await escribirEstado(fs, r.estadoDir, estado); // el acuse para el agente
+    const exe = rutaInstalador(dirV, version);
+    await cp(join(r.updates, `KrakenOS-Setup-${version}-x64.exe`), exe, MAX_EXE).catch((e) =>
+      ctx.log(`el instalador no se copió: ${e.message}`),
+    );
+    if (!hklm) return rechazar('INSTALL_REFUSED', 'no consta la versión instalada');
+    const verificador = join(ctx.installDir, 'app', 'agent', 'dist', 'verify-update.js');
+    const verificar = (args) =>
+      ctx.run(ctx.nodeExe, [verificador, ...args, '--platform', 'win-x64'], { cwd: ctx.adminDir });
+    if (
+      (
+        await verificar([
+          '--manifest',
+          manifiesto,
+          '--sig',
+          firma,
+          '--package',
+          exe,
+          '--version',
+          version,
+          '--installed',
+          hklm,
+        ])
+      ).code !== 0
+    )
+      return rechazar('BAD_PACKAGE', 'la verificación del paquete falló');
+    const anteriorExe = rutaInstalador(r.instaladores, hklm);
+    try {
+      await cp(
+        join(r.updates, 'manifest-anterior.json'),
+        join(r.anterior, 'manifest.json'),
+        MAX_MANIFIESTO,
+      );
+      await cp(
+        join(r.updates, 'manifest-anterior.json.sig'),
+        join(r.anterior, 'manifest.json.sig'),
+        MAX_FIRMA,
+      );
+      const v = await verificar([
+        '--manifest',
+        join(r.anterior, 'manifest.json'),
+        '--sig',
+        join(r.anterior, 'manifest.json.sig'),
+        '--package',
+        anteriorExe,
+        '--version',
+        hklm,
+        '--rollback',
+      ]);
+      if (v.code !== 0) throw new Error('no verifica');
+    } catch {
+      return rechazar('INSTALL_REFUSED', 'sin instalador anterior verificado no se actualiza');
+    }
+    try {
+      const exeSize = (await fs.lstat(exe)).size;
+      const origenBase = join(r.prisma, 'dev.db.pre-update');
+      const baseSize = (await fs.lstat(origenBase)).size;
+      const st = await fs.statfs(ctx.adminDir);
+      if (st.bavail * st.bsize < 2 * exeSize + baseSize + MARGEN_LIBRE)
+        return rechazar('INSTALL_REFUSED', 'no hay espacio libre suficiente');
+      await fs.rm(r.base, { force: true });
+      await cp(origenBase, r.base, MAX_BASE);
+    } catch (e) {
+      return rechazar('INSTALL_REFUSED', `falta una copia segura de la base: ${e.message}`);
+    }
+    await fase(ctx, estado, 'installing');
+    const code = await correrInstalador(ctx, exe);
+    await fase(ctx, estado, 'checking');
+    const paso = { step: 'apply', status: 'failed' };
+    if (code !== 0) paso.detail = `el instalador salió con ${code ?? 'tiempo agotado'}`;
+    else if ((await leerVersionInstalada(ctx.run)) !== version)
+      paso.detail = 'la versión nueva no quedó anotada';
+    else if (!(await sana(ctx, SALUD_TRAS_INSTALAR_MS))) {
+      paso.step = 'healthcheck';
+      paso.detail = 'la versión nueva no arrancó';
+    } else {
+      await terminar(
+        ctx,
+        estado,
+        resultado(ctx, estado, true, false, [{ step: 'apply', status: 'ok' }]),
+      );
+      return limpiar(ctx);
+    }
+    await revertir(ctx, estado, [paso]);
+    return limpiar(ctx);
+  });
+}
+
+function crearRun(adminDir) {
+  return (cmd, args, { cwd = adminDir, timeoutMs } = {}) =>
+    new Promise((resolve) => {
+      let stdout = '';
+      let p;
+      try {
+        p = spawn(cmd, args, { cwd, env: entornoSeguro(process.env), windowsHide: true });
+      } catch (e) {
+        return resolve({ code: 1, stdout: String(e) });
+      }
+      const t = timeoutMs
+        ? setTimeout(() => resolve({ code: null, stdout, timedOut: true, pid: p.pid }), timeoutMs)
+        : null;
+      p.stdout?.on('data', (d) => (stdout += d));
+      p.stderr?.on('data', (d) => (stdout += d));
+      p.on('error', (e) => {
+        clearTimeout(t);
+        resolve({ code: 1, stdout: stdout + String(e) });
+      });
+      p.on('close', (code) => {
+        clearTimeout(t);
+        resolve({ code: code ?? 1, stdout });
+      });
+    });
+}
+
+/** https solo confía en la CA local; el nombre no se comprueba porque se conecta a loopback. */
+const crearGet = (dataDir) => (url) =>
+  new Promise((resolve, reject) => {
+    const r = httpsGet(
+      url,
+      {
+        timeout: 3000,
+        ca: readFileSync(join(dataDir, 'ca', 'krakenos-ca.pem')),
+        checkServerIdentity: () => undefined,
+      },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      },
+    );
+    r.on('timeout', () => r.destroy(new Error('timeout')));
+    r.on('error', reject);
+  });
+
+if (import.meta.main) {
+  const programData = process.env.ProgramData;
+  if (!programData) {
+    console.error('falta ProgramData');
+    process.exit(2);
+  }
+  const adminDir = adminDirOf(programData);
+  const dataDir = join(programData, 'KrakenOS');
+  const log = (l) => {
+    const linea = `${new Date().toISOString()} ${l}`;
+    console.log(linea);
+    try {
+      appendFileSync(join(adminDir, 'logs', 'actualizar.log'), `${linea}\n`);
+    } catch {
+      /* sin log */
+    }
+  };
+  const ctx = {
+    dataDir,
+    adminDir,
+    installDir: join(dirname(fileURLToPath(import.meta.url)), '..'),
+    nodeExe: process.execPath,
+    run: crearRun(adminDir),
+    fs: fsp,
+    realpath: realpathSync,
+    get: crearGet(dataDir),
+    now: () => new Date(),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    log,
+    pid: process.pid,
+    pidVivo: (pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return e.code === 'EPERM';
+      }
+    },
+  };
+  try {
+    await (process.argv.includes('--recuperar') ? recuperarTarea(ctx) : actualizar(ctx));
+  } catch (e) {
+    log(`error: ${e.message}`);
+    process.exitCode = 1;
+  }
+}
