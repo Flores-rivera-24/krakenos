@@ -100,7 +100,11 @@ export function TrafficWidget() {
             })}
           >
             <ResponsiveContainer width="100%" height={200}>
-              <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <AreaChart
+                accessibilityLayer={false}
+                data={data}
+                margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+              >
                 <defs>
                   <linearGradient id={`${uid}-rx`} x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="var(--kr-accent)" stopOpacity={0.4} />
@@ -126,7 +130,7 @@ export function TrafficWidget() {
                 <Legend
                   formatter={(value: string) => <span className="text-kr-secondary">{value}</span>}
                 />
-                <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v: number) => formatRate(v)} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(v) => formatRate(Number(v))} />
                 <Area
                   type="monotone"
                   dataKey="rx"

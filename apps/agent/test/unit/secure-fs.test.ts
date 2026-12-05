@@ -1,4 +1,5 @@
 import {
+  fchmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,13 +14,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-// `chmodSync` se anula para observar el modo con el que NACE el fichero: si el secreto se
-// creara con el modo por defecto y se endureciera después con `chmod`, habría una ventana
-// en la que otro usuario puede leerlo, y con el `chmod` real el test no la vería.
-vi.mock('node:fs', async (original) => ({
-  ...(await original<typeof NodeFs>()),
-  chmodSync: vi.fn(),
-}));
+// `fchmodSync` es el real salvo donde un test lo anula (`mockImplementationOnce`) para
+// observar el modo con el que NACE el fichero: si el secreto se creara con el modo por
+// defecto y se endureciera después, habría una ventana en la que otro usuario puede
+// leerlo, y con el `fchmod` real el test no la vería.
+vi.mock('node:fs', async (original) => {
+  const real = await original<typeof NodeFs>();
+  // `chmodSync` (por ruta) queda inerte: el modo final solo puede llegar por `fchmodSync`.
+  return { ...real, chmodSync: vi.fn(), fchmodSync: vi.fn(real.fchmodSync) };
+});
 
 const {
   applyModeAndGroup,
@@ -46,10 +49,24 @@ describe('writeTempFile', () => {
     'el fichero NACE con el modo pedido, sin depender de un chmod posterior (umask 0)',
     () => {
       const antes = process.umask(0);
+      vi.mocked(fchmodSync).mockImplementationOnce(() => {});
       try {
         const tmp = writeTempFile(join(dir, 'clave.pem'), 'secreto', 0o600);
         expect(mode(tmp)).toBe('600');
         expect(readFileSync(tmp, 'utf8')).toBe('secreto');
+      } finally {
+        process.umask(antes);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'el modo final lo fija fchmod aunque el umask lo recorte al crear',
+    () => {
+      const antes = process.umask(0o077);
+      try {
+        const tmp = writeTempFile(join(dir, 'publica.pem'), 'cert', 0o644);
+        expect(mode(tmp)).toBe('644');
       } finally {
         process.umask(antes);
       }

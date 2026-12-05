@@ -37,12 +37,8 @@ export interface NavItem {
 
 /** Grupo con cabecera visible en la sidebar (estilo consola de red). */
 export interface NavGroup {
-  /**
-   * Identidad estable del grupo (valor en español): se usa para filtrar por
-   * rol/modo y como clave en los tests. **No** se muestra directamente — la
-   * cabecera visible se traduce con `labelKey` (US-177).
-   */
-  label: string;
+  /** Identidad estable del grupo (kebab-case): filtra por rol/modo y sirve de clave. No se muestra. */
+  id: string;
   /** Clave i18n de la cabecera visible (US-177). */
   labelKey: TranslationKey;
   items: NavItem[];
@@ -85,19 +81,19 @@ const SETTINGS: NavItem = { to: '/settings', labelKey: 'nav.settings', icon: Set
  * General → Red → Hogar → Red avanzada → Sistema.
  */
 export const NAV_GROUPS: NavGroup[] = [
-  { label: 'General', labelKey: 'nav.group.general', items: [CONNECT, DASHBOARD] },
-  { label: 'Red', labelKey: 'nav.group.network', items: [DEVICES, WIFI, COVERAGE, TRAFFIC] },
+  { id: 'general', labelKey: 'nav.group.general', items: [CONNECT, DASHBOARD] },
+  { id: 'red', labelKey: 'nav.group.network', items: [DEVICES, WIFI, COVERAGE, TRAFFIC] },
   {
-    label: 'Hogar',
+    id: 'hogar',
     labelKey: 'nav.group.home',
     items: [PEOPLE, ROOMS, SCENES, AUTOMATIONS, IOT, ENERGY, CAMERAS],
   },
   {
-    label: 'Red avanzada',
+    id: 'red-avanzada',
     labelKey: 'nav.group.advanced',
     items: [VPN, FIREWALL, VLANS, QOS, DNS],
   },
-  { label: 'Sistema', labelKey: 'nav.group.system', items: [SETTINGS] },
+  { id: 'sistema', labelKey: 'nav.group.system', items: [SETTINGS] },
 ];
 
 /** Lista plana de todos los ítems, en orden. */
@@ -125,14 +121,13 @@ export const MOBILE_SECONDARY: NavItem[] = NAV_ITEMS.filter((i) => !MOBILE_PRIMA
  *   (VPN/Firewall/VLAN/QoS/DNS son jerga de red). Ausente = `advanced`.
  */
 export function navGroupsForRole(role?: string, uiMode?: string): NavGroup[] {
-  const base =
-    uiMode === 'simple' ? NAV_GROUPS.filter((g) => g.label !== 'Red avanzada') : NAV_GROUPS;
-  if (role === 'member') return base.filter((g) => g.label !== 'Red avanzada');
+  const base = uiMode === 'simple' ? NAV_GROUPS.filter((g) => g.id !== 'red-avanzada') : NAV_GROUPS;
+  if (role === 'member') return base.filter((g) => g.id !== 'red-avanzada');
   if (role === 'kid' || role === 'guest') {
     return [
-      { label: 'General', labelKey: 'nav.group.general', items: [DASHBOARD] },
-      { label: 'Hogar', labelKey: 'nav.group.home', items: [PEOPLE, ROOMS, SCENES, IOT] },
-      { label: 'Sistema', labelKey: 'nav.group.system', items: [SETTINGS] },
+      { id: 'general', labelKey: 'nav.group.general', items: [DASHBOARD] },
+      { id: 'hogar', labelKey: 'nav.group.home', items: [PEOPLE, ROOMS, SCENES, IOT] },
+      { id: 'sistema', labelKey: 'nav.group.system', items: [SETTINGS] },
     ];
   }
   return base;
