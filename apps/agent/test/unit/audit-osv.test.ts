@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // El @ts-expect-error solo cubre la linea siguiente: sin prettier-ignore Prettier parte el import
@@ -8,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { analyzeReport, cvss3BaseScore, scoreToLabel, severityOf } from '../../../../scripts/audit-osv.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * US-231 (AUD3-32) — **el gate de dependencias no tenía ni un test.**
@@ -173,7 +173,7 @@ describe('audit-osv como CLI', () => {
   }
 
   it('falla cerrado cuando se invoca por un enlace simbólico', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'osv-'));
+    const dir = tmpDir('osv-');
     try {
       copyFileSync(SCRIPT, join(dir, 'real.mjs'));
       symlinkSync(join(dir, 'real.mjs'), join(dir, 'enlace.mjs'));
@@ -184,7 +184,7 @@ describe('audit-osv como CLI', () => {
   });
 
   it('falla cerrado cuando la ruta tiene espacios', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'osv-'));
+    const dir = tmpDir('osv-');
     try {
       mkdirSync(join(dir, 'con espacio'));
       copyFileSync(SCRIPT, join(dir, 'con espacio', 'audit-osv.mjs'));

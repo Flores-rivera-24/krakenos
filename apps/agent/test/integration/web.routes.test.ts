@@ -1,15 +1,15 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerWebStatic } from '../../src/plugins/web.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 let app: FastifyInstance;
 let dist: string;
 
 beforeAll(async () => {
-  dist = mkdtempSync(join(tmpdir(), 'krakenos-web-'));
+  dist = tmpDir('krakenos-web-');
   mkdirSync(join(dist, 'assets'), { recursive: true });
   writeFileSync(join(dist, 'index.html'), '<!doctype html><title>KrakenOS</title>');
   writeFileSync(join(dist, 'assets', 'app.js'), 'console.log("hola")');

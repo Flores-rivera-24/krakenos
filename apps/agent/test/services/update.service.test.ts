@@ -1,13 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DeployMode, UpdateStatus } from '@krakenos/types';
 import { describe, expect, it, vi } from 'vitest';
 import type { UpdateChecker } from '../../src/system/update-check.js';
 import { UpdateService } from '../../src/modules/system/update.service.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 function tmpVar(): string {
-  return mkdtempSync(join(tmpdir(), 'krakenos-svc-'));
+  return tmpDir('krakenos-svc-');
 }
 
 /** Stub mínimo del comprobador de releases (US-116). */

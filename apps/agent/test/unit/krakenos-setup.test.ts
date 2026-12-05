@@ -4,19 +4,18 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { stageCommonTree } from '../../../../scripts/package/linux-common.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * `krakenos-setup` (root, lo que los dos paquetes de Linux instalan). Se ejecuta la COPIA que arma
@@ -30,7 +29,7 @@ let raiz: string;
 let setup: string;
 
 beforeEach(async () => {
-  raiz = mkdtempSync(join(tmpdir(), 'kraken-setup-'));
+  raiz = tmpDir('kraken-setup-');
   const pkg = join(raiz, 'pkg');
   for (const d of ['bin', 'node/bin', 'app/agent/dist'])
     mkdirSync(join(pkg, d), { recursive: true });

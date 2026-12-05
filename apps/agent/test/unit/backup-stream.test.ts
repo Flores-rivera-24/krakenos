@@ -1,12 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { describe, expect, it } from 'vitest';
 import { decryptArchive, decryptArchiveAsync, unpackArchive } from '../../src/system/backup.js';
 import { BackupService } from '../../src/system/backup.service.js';
 import { keyFilePaths } from '../../src/system/key-paths.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** Rutas de las tres claves dentro de `dir` (en producción salen de `keyFilePaths(env)`). */
 function clavesEn(dir: string) {
@@ -31,7 +30,7 @@ function clavesEn(dir: string) {
 const PASS = 'copia-larga-1';
 
 function sandbox(): { keysDir: string; dataDir: string; out: string } {
-  const root = mkdtempSync(join(tmpdir(), 'krakenos-bak-test-'));
+  const root = tmpDir('krakenos-bak-test-');
   const keysDir = join(root, 'keys');
   const dataDir = join(root, 'data');
   mkdirSync(keysDir);

@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- script .mjs sin tipos, como los demás de scripts/
 import { archivePlan } from '../../../../scripts/package-archive.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 type Plan = { dest: string; cmd: string; args: string[] };
 const plan = (dir: string, opts?: { systemRoot?: string }): Plan => archivePlan(dir, opts);
@@ -42,7 +42,7 @@ describe('archivePlan', () => {
 
 describe.skipIf(process.platform === 'win32')('archivePlan · archivo real (tar)', () => {
   it('conserva modo y enlaces simbólicos, con dueño root', () => {
-    const base = mkdtempSync(join(tmpdir(), 'archive-'));
+    const base = tmpDir('archive-');
     try {
       const dir = join(base, 'out', 'krakenos-0.0.1-linux-x64');
       mkdirSync(join(dir, 'bin'), { recursive: true });

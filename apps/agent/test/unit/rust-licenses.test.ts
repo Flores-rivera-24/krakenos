@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error módulo .mjs sin tipos
 import * as rl from '../../../../scripts/package/rust-licenses.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 const metadata = JSON.parse(
   readFileSync(resolve(__dirname, '../fixtures/cargo-metadata-mini.json'), 'utf8'),
@@ -74,7 +74,7 @@ describe('textosDeLicencia y avisoRust', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('lee LICENSE*, COPYING*, NOTICE* y el license_file declarado, literal', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'rust-lic-'));
+    dir = tmpDir('rust-lic-');
     writeFileSync(join(dir, 'LICENSE-MIT'), 'texto MIT\n');
     writeFileSync(join(dir, 'license-apache'), 'texto apache');
     writeFileSync(join(dir, 'NOTICE'), 'aviso');
@@ -146,7 +146,7 @@ describe('crates MPL-2.0 y textos de la tabla', () => {
   });
 
   it('textoExtra busca por nombre@versión exacta y devuelve null si no hay', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'rust-extra-'));
+    dir = tmpDir('rust-extra-');
     writeFileSync(join(dir, 'pepe@1.0.0.txt'), 'Fuente: u\n\ntexto');
     const t = await rl.textoExtra(dir, 'pepe', '1.0.0');
     expect(t).toEqual([

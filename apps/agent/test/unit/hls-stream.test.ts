@@ -1,5 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -8,6 +7,7 @@ import {
   StreamLimitError,
   type StreamSpawner,
 } from '../../src/cameras/hls-stream.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Spawner falso: escribe una playlist y un segmento al instante (como haría
@@ -38,7 +38,7 @@ describe('HlsStreamManager', () => {
   let baseDir: string;
 
   beforeEach(() => {
-    baseDir = mkdtempSync(join(tmpdir(), 'hls-test-'));
+    baseDir = tmpDir('hls-test-');
   });
   afterEach(() => {
     rmSync(baseDir, { recursive: true, force: true });

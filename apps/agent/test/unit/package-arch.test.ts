@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { archVersion, renderPkgbuild } from '../../../../scripts/package/arch.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** El paquete de Arch (US-294): partes puras, scriptlets de pacman y job de CI. */
 
@@ -163,7 +163,7 @@ describe('krakenos.install (scriptlets de pacman)', () => {
 describe('el árbol de código fuente que arma package-arch.mjs', () => {
   let tmp: string;
   beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'kraken-arch-'));
+    tmp = tmpDir('kraken-arch-');
   });
   afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 

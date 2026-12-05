@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { TlsService } from '../../src/modules/system/tls.service.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Vigilancia del certificado TLS (US-241). Lo que se ata aquí es lo que rompía la
@@ -15,7 +16,7 @@ import { TlsService } from '../../src/modules/system/tls.service.js';
 
 /** Genera un par cert/clave con la validez pedida y devuelve sus rutas. */
 function generarPar(dias: number, cn = 'krakenos.local'): { cert: string; key: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'krakenos-tlssvc-'));
+  const dir = tmpDir('krakenos-tlssvc-');
   const cert = join(dir, 'cert.pem');
   const key = join(dir, 'key.pem');
   execFileSync(

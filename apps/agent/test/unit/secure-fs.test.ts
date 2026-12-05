@@ -1,7 +1,6 @@
 import {
   fchmodSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -10,9 +9,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import type * as NodeFs from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { tmpDir } from '../helpers/tmp.js';
 
 // `fchmodSync` es el real salvo donde un test lo anula (`mockImplementationOnce`) para
 // observar el modo con el que NACE el fichero: si el secreto se creara con el modo por
@@ -37,7 +36,7 @@ const {
 
 let dir: string;
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'kraken-securefs-'));
+  dir = tmpDir('kraken-securefs-');
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

@@ -3,7 +3,6 @@ import {
   chmodSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   realpathSync,
   statSync,
   symlinkSync,
@@ -14,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Tests del instalador de un comando (US-216) en modo `--dry-run`: el plan se
@@ -219,7 +219,7 @@ describe.skipIf(process.platform === 'win32')('install.sh --dry-run (US-216)', (
 
   it('--update sube Node si el instalado es anterior (y lo hace ANTES de lanzar el actualizador)', async () => {
     // Un `node` de mentira que dice ser v20: obliga a la rama de instalación.
-    const shimDir = mkdtempSync(join(tmpdir(), 'kraken-node-shim-'));
+    const shimDir = tmpDir('kraken-node-shim-');
     const shim = join(shimDir, 'node');
     writeFileSync(shim, '#!/bin/sh\necho v20.19.0\n');
     chmodSync(shim, 0o755);
@@ -246,7 +246,7 @@ describe.skipIf(process.platform === 'win32')('install.sh --dry-run (US-216)', (
     const repo = fileURLToPath(new URL('../../../..', import.meta.url)).replace(/\/$/, '');
     /** `id` de mentira: dice ser root y que el usuario del servicio existe. */
     function conRootSimulado(): NodeJS.ProcessEnv {
-      const shimDir = mkdtempSync(join(tmpdir(), 'kraken-id-shim-'));
+      const shimDir = tmpDir('kraken-id-shim-');
       const shim = join(shimDir, 'id');
       writeFileSync(shim, '#!/bin/sh\necho 0\n');
       chmodSync(shim, 0o755);
@@ -516,7 +516,7 @@ describe.skipIf(process.platform === 'win32')('install.sh --dry-run (US-216)', (
     const lib = fileURLToPath(
       new URL('../../../../scripts/lib/krakenos-system.sh', import.meta.url),
     );
-    const bin = mkdtempSync(join(tmpdir(), 'kraken-host-'));
+    const bin = tmpDir('kraken-host-');
     // PATH controlado: solo `tr` (real) y un `uname` falso; no hay `hostname` ni cat.
     symlinkSync(
       execFileSync('bash', ['-c', 'command -v tr'], { encoding: 'utf8' }).trim(),
@@ -571,7 +571,7 @@ describe.skipIf(process.platform === 'win32')('install.sh --dry-run (US-216)', (
   });
 
   it('por stdin descarga la biblioteca a un temporal de root', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kraken-curl-'));
+    const dir = tmpDir('kraken-curl-');
     const registro = join(dir, 'url.txt');
     const biblioteca = fileURLToPath(
       new URL('../../../../scripts/lib/krakenos-system.sh', import.meta.url),
@@ -704,7 +704,7 @@ describe.skipIf(process.platform === 'win32')(
 
     /** Un `tailscale` falso que responde como un nodo con MagicDNS. */
     function tailscaleFalso(): string {
-      const dir = mkdtempSync(join(tmpdir(), 'kraken-ts-'));
+      const dir = tmpDir('kraken-ts-');
       const bin = join(dir, 'tailscale');
       writeFileSync(bin, '#!/bin/sh\necho \'{"Self":{"DNSName": "casa.tailnet-abc.ts.net."}}\'\n');
       chmodSync(bin, 0o755);
@@ -765,7 +765,7 @@ describe.skipIf(process.platform === 'win32')(
     it('un node que el servicio puede modificar NO lo ejecuta root: se copia a /usr/local/lib/krakenos/node', async () => {
       // Un `node` en un directorio del usuario (como el de nvm): escribible por quien no
       // es root, así que un timer de root no puede ejecutarlo en sitio.
-      const dir = mkdtempSync(join(tmpdir(), 'kraken-node-'));
+      const dir = tmpDir('kraken-node-');
       const falso = join(dir, 'node');
       writeFileSync(falso, '#!/bin/sh\nexit 0\n');
       chmodSync(falso, 0o755);
@@ -819,7 +819,7 @@ describe.skipIf(process.platform === 'win32')(
 
     /** Un directorio de instalación con la plantilla del .env y, si se pide, un PORT. */
     function instalacionConEnv(port?: string): string {
-      const dir = mkdtempSync(join(tmpdir(), 'kraken-env-'));
+      const dir = tmpDir('kraken-env-');
       mkdirSync(join(dir, 'apps/agent'), { recursive: true });
       writeFileSync(
         join(dir, 'apps/agent/.env.example'),
@@ -869,7 +869,7 @@ describe.skipIf(process.platform === 'win32')(
 
     it('--update migra el certificado de la ruta vieja a /etc/krakenos/tls y reescribe el .env', async () => {
       // Instalación antigua: Tailscale con el material en apps/agent/certs.
-      const dir = mkdtempSync(join(tmpdir(), 'kraken-mig-'));
+      const dir = tmpDir('kraken-mig-');
       execFileSync('git', ['init', '-q', dir]);
       mkdirSync(join(dir, 'apps/agent/certs'), { recursive: true });
       writeFileSync(join(dir, 'apps/agent/certs/agent-cert.pem'), 'x');
@@ -896,7 +896,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('--update NO migra un enlace simbólico (un enlace a /etc/shadow no se vuelve legible)', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'kraken-mig-ln-'));
+      const dir = tmpDir('kraken-mig-ln-');
       execFileSync('git', ['init', '-q', dir]);
       mkdirSync(join(dir, 'apps/agent/certs'), { recursive: true });
       writeFileSync(join(dir, 'apps/agent/certs/agent-cert.pem'), 'x');
@@ -912,7 +912,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('--update NO migra un enlace DURO (pasa -f y ! -L, pero apunta a un fichero de root)', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'kraken-mig-hl-'));
+      const dir = tmpDir('kraken-mig-hl-');
       execFileSync('git', ['init', '-q', dir]);
       mkdirSync(join(dir, 'apps/agent/certs'), { recursive: true });
       writeFileSync(join(dir, 'apps/agent/certs/agent-cert.pem'), 'x');
@@ -932,7 +932,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('--update NO migra un fichero de otro propietario', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'kraken-mig-own-'));
+      const dir = tmpDir('kraken-mig-own-');
       execFileSync('git', ['init', '-q', dir]);
       mkdirSync(join(dir, 'apps/agent/certs'), { recursive: true });
       writeFileSync(join(dir, 'apps/agent/certs/agent-cert.pem'), 'x');
@@ -984,7 +984,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('aplicado de verdad sobre el .env.example: los ocho quedan en none y nada más cambia', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'krakenos-env-'));
+      const dir = tmpDir('krakenos-env-');
       const envFile = join(dir, '.env');
       writeFileSync(envFile, readFileSync(EXAMPLE, 'utf8'));
       for (const linea of await sedsDelPlan()) {
@@ -1014,7 +1014,7 @@ describe.skipIf(process.platform === 'win32')(
 async function descargaPorStdin(
   extra: string[],
 ): Promise<{ code: number; stderr: string; urls: string[] }> {
-  const dir = mkdtempSync(join(tmpdir(), 'kraken-curl-'));
+  const dir = tmpDir('kraken-curl-');
   const registro = join(dir, 'url.txt');
   writeFileSync(registro, '');
   // Un clon con una etiqueta: es lo que resolve_ref elegiría en una instalación sin --branch.

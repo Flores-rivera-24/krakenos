@@ -3,11 +3,11 @@
  * tags. `parseCommit` y `buildNotes` son puras; el CLI se prueba contra un repo git temporal.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { tmpDir } from '../helpers/tmp.js';
 
 const SCRIPT = fileURLToPath(new URL('../../../../scripts/release/notes.mjs', import.meta.url));
 const { parseCommit, buildNotes } = (await import(SCRIPT)) as {
@@ -180,7 +180,7 @@ describe('CLI notes.mjs', () => {
     });
 
   beforeEach(() => {
-    repo = mkdtempSync(join(tmpdir(), 'notes-'));
+    repo = tmpDir('notes-');
     git('init', '-q', '-b', 'main');
     mkdirSync(join(repo, 'release'));
     writeFileSync(join(repo, 'release', 'SHA256SUMS'), '');

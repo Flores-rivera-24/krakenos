@@ -1,8 +1,7 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildServer } from '../../src/server.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 describe('arranque del servidor real', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -10,7 +9,7 @@ describe('arranque del servidor real', () => {
   it('construir el servidor no deja avisos de Ajv por tipos unión', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const app = await buildServer({
-      setupTokenFile: join(mkdtempSync(join(tmpdir(), 'krakenos-setup-')), 'setup-token'),
+      setupTokenFile: join(tmpDir('krakenos-setup-'), 'setup-token'),
     });
     await app.ready();
     await app.close();

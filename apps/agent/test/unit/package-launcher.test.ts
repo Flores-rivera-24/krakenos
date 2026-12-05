@@ -5,20 +5,19 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { ensureEnv, withKindsNone } from '../../../../scripts/package/launchers/first-run.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Lanzadores del paquete autocontenido (US-284, Tarea 3).
@@ -117,7 +116,7 @@ const llamadasKeys = () => {
 };
 
 beforeEach(() => {
-  raiz = mkdtempSync(join(tmpdir(), 'kraken lanzador '));
+  raiz = tmpDir('kraken lanzador ');
   pkg = join(raiz, 'Mis cosas', 'krakenos-0.0.0-test');
   registro = join(raiz, 'registro');
   mkdirSync(registro);

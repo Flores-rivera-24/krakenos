@@ -4,19 +4,11 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { tmpDir } from '../helpers/tmp.js';
 
 const SCRIPT = fileURLToPath(new URL('../../../../scripts/release/assemble.mjs', import.meta.url));
 const V = '0.3.0';
@@ -34,7 +26,7 @@ let raiz: string;
 let dl: string;
 let out: string;
 beforeEach(() => {
-  raiz = mkdtempSync(join(tmpdir(), 'assemble-release-'));
+  raiz = tmpDir('assemble-release-');
   dl = join(raiz, 'dl');
   out = join(raiz, 'release');
   mkdirSync(dl);

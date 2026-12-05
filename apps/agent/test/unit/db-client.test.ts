@@ -1,5 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPrismaClient } from '../../src/db/client.js';
@@ -7,6 +6,7 @@ import { resolveDbFile } from '../../src/db/database-url.js';
 import { migrateDatabase } from '../../src/db/migrate.js';
 import { Prisma, type PrismaClient } from '../../src/generated/prisma/client.js';
 import { applySqlitePragmas } from '../../src/plugins/prisma.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * US-276 — el cliente de Prisma 7 (adaptador de better-sqlite3) sobre una base real.
@@ -20,7 +20,7 @@ describe('createPrismaClient (US-276)', () => {
   let prisma: PrismaClient;
 
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'kr-client-'));
+    dir = tmpDir('kr-client-');
     dbFile = join(dir, 'app.db');
     migrateDatabase({ dbFile, migrationsDir: MIGRATIONS, backupDir: join(dir, 'var') });
     prisma = createPrismaClient({ databaseUrl: `file:${dbFile}` });

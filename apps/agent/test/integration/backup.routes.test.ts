@@ -1,11 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { decryptArchive, unpackArchive } from '../../src/system/backup.js';
 import { authHeader, buildTestApp, resetDb, seedUser, signAccess } from '../helpers/app.js';
 import { esperarUnaAuditoria } from '../helpers/audit.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** Copia de seguridad real (US-103): el endpoint produce un archivo cifrado restaurable. */
 describe('backup del sistema (US-103)', () => {
@@ -74,7 +74,7 @@ describe('copias de seguridad automáticas (US-233)', () => {
   let backupDir: string;
 
   beforeAll(async () => {
-    backupDir = join(mkdtempSync(join(tmpdir(), 'krakenos-auto-routes-')), 'backups');
+    backupDir = join(tmpDir('krakenos-auto-routes-'), 'backups');
     app = await buildTestApp({ routes: true, autoBackupDir: backupDir });
   });
 
@@ -175,7 +175,7 @@ describe('restauración por subida directa (US-233)', () => {
 
   // Staging propio y a la vista: el real (`var/restore-staging`) lo aplica el siguiente
   // arranque del agente sobre la base y las claves de desarrollo.
-  const stagingDir = join(mkdtempSync(join(tmpdir(), 'krakenos-restore-test-')), 'staging');
+  const stagingDir = join(tmpDir('krakenos-restore-test-'), 'staging');
   const realStagingDir = resolve('var/restore-staging');
   const realStagingExistia = existsSync(realStagingDir);
 

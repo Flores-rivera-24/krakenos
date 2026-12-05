@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { buildTauriConfig, exigirAvisoRust, installerFileName } from '../../../../scripts/package/windows-installer.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** El instalador de Windows (NSIS por el bundler de Tauri): la parte pura. */
 
@@ -146,7 +146,7 @@ describe('cierre del instalador: tamaño, licencias y orden del smoke', () => {
 
 describe('exigirAvisoRust', () => {
   it('falla nombrando el comando si falta licenses/THIRD-PARTY-RUST.txt y pasa si existe', () => {
-    const d = mkdtempSync(join(tmpdir(), 'kr-aviso-'));
+    const d = tmpDir('kr-aviso-');
     try {
       expect(() => exigirAvisoRust(d)).toThrow(/rust-licenses\.mjs apps\/window\/src-tauri/);
       mkdirSync(join(d, 'licenses'));

@@ -1,11 +1,11 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createPrismaClient } from '../../src/db/client.js';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyStagedRestore } from '../../src/system/restore.js';
 import { keyFilePaths } from '../../src/system/key-paths.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** Rutas de las tres claves dentro de `dir` (en producción salen de `keyFilePaths(env)`). */
 function clavesEn(dir: string) {
@@ -54,7 +54,7 @@ describe('restore y WAL huérfano (US-274)', () => {
   let tmp: string;
 
   beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'kr-restore-wal-'));
+    tmp = tmpDir('kr-restore-wal-');
   });
 
   afterEach(() => {

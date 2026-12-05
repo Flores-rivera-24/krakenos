@@ -1,6 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -19,6 +18,7 @@ import {
   tcQdiscDelRootArgs,
   tcRootClassArgs,
 } from '../../src/qos/tc.helpers.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/krakenos-helper.sh', import.meta.url));
 
@@ -60,7 +60,7 @@ function runHelper(
 }
 
 beforeAll(() => {
-  binDir = mkdtempSync(join(tmpdir(), 'kraken-helper-stubs-'));
+  binDir = tmpDir('kraken-helper-stubs-');
   for (const name of ['wg', 'wg-quick', 'iptables', 'tc']) {
     const p = join(binDir, name);
     writeFileSync(p, '#!/usr/bin/env bash\nexit 0\n');
@@ -409,7 +409,7 @@ describe('krakenos-helper: PATH de root', () => {
 
   it('un `wg` falso al frente del PATH del llamante NO se ejecuta (sin la variable de pruebas)', async () => {
     const marca = join(binDir, 'ejecutado');
-    const falso = mkdtempSync(join(tmpdir(), 'kraken-helper-falso-'));
+    const falso = tmpDir('kraken-helper-falso-');
     const wg = join(falso, 'wg');
     writeFileSync(wg, `#!/bin/sh\ntouch ${marca}\nexit 0\n`);
     chmodSync(wg, 0o755);
