@@ -74,8 +74,9 @@ function fakeRun(
         ...(abierta && !rehechas.has(dir) && !/KrakenOS-admin[\\/]/.test(dir)
           ? ['S-1-5-32-545|ReadAndExecute, Synchronize|Allow|True']
           : []),
-        'S-1-5-18|FullControl|Allow|False',
-        'S-1-5-32-544|FullControl|Allow|False',
+        // Las subcarpetas de KrakenOS-admin reciben SYSTEM y Administradores heredadas hasta rehacer su DACL.
+        `S-1-5-18|FullControl|Allow|${/KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False'}`,
+        `S-1-5-32-544|FullControl|Allow|${/KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False'}`,
         ...(conServicio.has(dir)
           ? [
               ...(/(tls|estado)$/.test(dir)
@@ -1299,6 +1300,17 @@ describe('runInstall', () => {
     expect(i("RegisterTask('Recuperar'")).toBeGreaterThan(i("RegisterTask('Actualizar'"));
     expect(i("RegisterTask('Recuperar'")).toBeLessThan(i(' start'));
     expect(i(`copy ${exe}`)).toBeGreaterThan(i('/v Version'));
+  });
+
+  it('si guardar el instalador falla, la instalación termina bien y lo dice (la vuelta atrás quedará sin él)', async () => {
+    const { ev, deps } = montar();
+    const lineas: string[] = [];
+    const exe = join('C:', 'Users', 'x', 'KrakenOS-Setup-1.2.3-x64.exe'); // sin nodo: copyFile lanza ENOENT
+    await expect(
+      runInstall({ ...deps, installerPath: exe, log: (l: string) => lineas.push(l) }),
+    ).resolves.toBeDefined();
+    expect(ev.some((l) => l.includes('/v Version'))).toBe(true);
+    expect(lineas.some((l) => /instalador/i.test(l) && /vuelta atrás/.test(l))).toBe(true);
   });
 
   it('--installer que no es una ruta absoluta a un .exe se ignora con un aviso', async () => {

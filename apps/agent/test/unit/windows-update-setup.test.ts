@@ -84,6 +84,8 @@ function fakeFs(ev: Ev[], nodos: Record<string, Nodo> = {}) {
 }
 
 /** Lectura de ACL de un despliegue bueno (SYSTEM y Administradores); `dueno` y `marca` para las carpetas ajenas. */
+const heredan = (dir: string, rehechas: Set<string>) =>
+  /KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False';
 function fakeRun(
   ev: Ev[],
   opt: { dueno?: string; marca?: boolean; sddl?: string; code?: number } = {},
@@ -112,8 +114,9 @@ function fakeRun(
           ...(rehechas.has(dir) || opt.marca
             ? []
             : ['S-1-5-32-545|ReadAndExecute, Synchronize|Allow|True']),
-          'S-1-5-18|FullControl|Allow|False',
-          'S-1-5-32-544|FullControl|Allow|False',
+          // Una subcarpeta (estado\\) recibe SYSTEM y Administradores HEREDADAS hasta que se rehace su DACL.
+          `S-1-5-18|FullControl|Allow|${heredan(dir, rehechas)}`,
+          `S-1-5-32-544|FullControl|Allow|${heredan(dir, rehechas)}`,
           ...(/estado$/.test(dir) && ev.some((l) => l.includes('/grant:r') && l.includes(SID))
             ? [`${SID}|ReadAndExecute, Synchronize|Allow|False`]
             : []),
@@ -250,7 +253,12 @@ describe('grantStateAccess', () => {
       serviceSid: SID,
       run: fakeRun(ev, { marca: true }).run,
     });
-    expect(ev[0]).toBe(`icacls ${join(ADMIN, 'estado')} /grant:r *${SID}:(OI)(CI)RX`);
+    const estado = join(ADMIN, 'estado');
+    const dacl = ev.findIndex((l) => l.includes(`SetAccessControl('${estado}'`));
+    const grant = ev.indexOf(`icacls ${estado} /grant:r *${SID}:(OI)(CI)RX`);
+    // DACL propia y protegida ANTES de dar al servicio su ACE (si no, SYSTEM/BA siguen heredadas).
+    expect(dacl).toBeGreaterThan(-1);
+    expect(grant).toBeGreaterThan(dacl);
     expect(ev.some((l) => l.includes('GetAccessControl'))).toBe(true);
   });
 });

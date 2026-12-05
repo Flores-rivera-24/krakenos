@@ -57,7 +57,10 @@ export async function hayMarca(run, nombre, ruta) {
   const r = await run('reg.exe', ['query', MARCA_HKLM, '/v', nombre]);
   // Igualdad exacta del valor (`reg query` lo imprime como `DataDir    REG_SZ    <ruta>`):
   // una ruta que solo CONTIENE la nuestra no es la marca.
-  const valor = new RegExp(`^\\s*${nombre}\\s+REG_SZ\\s+(.*?)\\s*$`, 'im').exec(r.stdout)?.[1];
+  const valor = new RegExp(
+    `^\\s*${nombre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+REG_SZ\\s+(.*?)\\s*$`,
+    'im',
+  ).exec(r.stdout)?.[1];
   return r.code === 0 && valor !== undefined && normRuta(valor) === normRuta(ruta);
 }
 
@@ -982,7 +985,13 @@ export async function runInstall(d) {
   // El .exe que se acaba de ejecutar se guarda para la vuelta atrás: solo con una ruta absoluta a un .exe.
   if (d.installerPath !== undefined) {
     if (win32.isAbsolute(d.installerPath) && /\.exe$/i.test(d.installerPath))
-      await keepInstaller({ exePath: d.installerPath, version: d.version, adminDir, fs });
+      // Guardarlo no es crítico: sin él solo falta la vuelta atrás, y eso no justifica abortar una instalación sana.
+      await keepInstaller({ exePath: d.installerPath, version: d.version, adminDir, fs }).catch(
+        (e) =>
+          log(
+            `No se pudo guardar el instalador (${e?.message ?? e}): la vuelta atrás de una actualización quedará sin instalador guardado.`,
+          ),
+      );
     else log(`--installer ignorado (no es una ruta absoluta a un .exe): ${d.installerPath}`);
   }
   log(msg(lang, 'listo', port));

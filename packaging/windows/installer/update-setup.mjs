@@ -65,7 +65,6 @@ export async function prepareAdminDir({ adminDir, run, fs }) {
         `${adminDir} tiene contenido que no puso el instalador: revísala, bórrala y vuelve a instalar.`,
       );
   } else {
-    await sinEnlaces(fs, adminDir);
     hijos = await fs.readdir(adminDir);
     for (const h of hijos) {
       await ok(run, 'icacls', [join(adminDir, h), '/reset', '/T', '/L']);
@@ -90,6 +89,8 @@ export async function prepareAdminDir({ adminDir, run, fs }) {
 /** El servicio lee `estado\` (el resultado de la última actualización) y no la escribe. Con su SID ya resoluble. */
 export async function grantStateAccess({ adminDir, serviceSid, run }) {
   const estado = join(adminDir, 'estado');
+  // `estado\\` hereda SYSTEM y Administradores de la raíz: primero DACL propia y protegida (ACE explícitas), luego la del servicio.
+  await asegurarAcl(run, estado, BASE, { [serviceSid]: /ReadAndExecute/ });
   await ok(run, 'icacls', [estado, '/grant:r', `*${serviceSid}:(OI)(CI)RX`]);
   await verificarAcl(run, estado, BASE, { [serviceSid]: /ReadAndExecute/ });
 }
@@ -246,6 +247,7 @@ function mayor(a, b) {
  * versión actual y la más alta de las demás.
  */
 export async function keepInstaller({ exePath, version, adminDir, fs }) {
+  // El .exe de origen (p. ej. en Descargas) pudo ser sustituido antes de copiarlo: el guardado NO es de confianza, la actualización lo verifica contra el manifiesto firmado antes de ejecutarlo.
   const dir = join(adminDir, 'instaladores');
   const nombre = `KrakenOS-Setup-${version}-x64.exe`;
   const destino = join(dir, nombre);
