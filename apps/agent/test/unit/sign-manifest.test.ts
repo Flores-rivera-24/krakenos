@@ -4,12 +4,12 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseManifest, verifyManifest } from '../../src/system/update-manifest.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 const SCRIPT = fileURLToPath(
   new URL('../../../../scripts/release/sign-manifest.mjs', import.meta.url),
@@ -25,7 +25,7 @@ const FILES = {
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'sign-manifest-'));
+  dir = tmpDir('sign-manifest-');
   for (const [n, c] of Object.entries(FILES)) writeFileSync(join(dir, n), c);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));

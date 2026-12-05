@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import {
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -10,7 +9,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -24,6 +22,7 @@ import {
   runLocalCaCli,
   sanitizeHostname,
 } from '../../src/crypto/local-ca.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * `crypto/local-ca.ts`: la CA local y el certificado del servidor, generados con Node.
@@ -94,7 +93,7 @@ const x509 = (p: string) => new X509Certificate(readFileSync(p));
 const fp = (p: string) => x509(p).fingerprint256;
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'kraken-localca-'));
+  root = tmpDir('kraken-localca-');
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

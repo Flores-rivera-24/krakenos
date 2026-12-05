@@ -1,6 +1,5 @@
 import { X509Certificate } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ensureLocalCa } from '../../src/crypto/local-ca.js';
@@ -16,6 +15,7 @@ import { renew } from '../../../../packaging/windows/installer/renew-tls.mjs';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { CATALOGO, msg } from '../../../../packaging/windows/installer/mensajes.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** Pasos del instalador de Windows con `run`/`fs` inyectados: lo que manda cada comando, en orden. */
 
@@ -757,7 +757,7 @@ describe('TLS: setupTls, writeWindowJson, registerRenewalTask y renew', () => {
   let clave: string;
   let claveAjena: string;
   beforeAll(async () => {
-    tmp = mkdtempSync(join(tmpdir(), 'kr-ca-'));
+    tmp = tmpDir('kr-ca-');
     await ensureLocalCa({
       certsDir: join(tmp, 'tls'),
       keysDir: join(tmp, 'ca'),
@@ -1173,7 +1173,7 @@ describe('TLS: setupTls, writeWindowJson, registerRenewalTask y renew', () => {
 let PEM_PRUEBA = '';
 let KEY_PRUEBA = '';
 beforeAll(async () => {
-  const t = mkdtempSync(join(tmpdir(), 'kr-ca2-'));
+  const t = tmpDir('kr-ca2-');
   await ensureLocalCa({
     certsDir: join(t, 'tls'),
     keysDir: join(t, 'ca'),

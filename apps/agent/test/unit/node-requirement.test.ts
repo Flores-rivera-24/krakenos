@@ -1,6 +1,3 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { UpdateService } from '../../src/modules/system/update.service.js';
 import type { UpdateChecker } from '../../src/system/update-check.js';
@@ -14,6 +11,7 @@ import {
 } from '../../src/system/node-requirement.js';
 import { ProcessUpdateRunner, type UpdateExec } from '../../src/system/process-update-runner.js';
 import { orchestrateUpdate, type UpdateRunner } from '../../src/system/update-orchestrator.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 describe('requisito de Node (puro)', () => {
   it('entiende versiones y rangos >=', () => {
@@ -168,7 +166,7 @@ describe('UpdateService anticipa el requisito de Node', () => {
       } as unknown as UpdateChecker,
       readMaintenanceWindow: async () => '',
       spawn,
-      varDir: mkdtempSync(join(tmpdir(), 'krakenos-node-')),
+      varDir: tmpDir('krakenos-node-'),
       nodeVersion,
       readTargetPackageJson: async () =>
         engines === null ? null : JSON.stringify({ engines: { node: engines } }),

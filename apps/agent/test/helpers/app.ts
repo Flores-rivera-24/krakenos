@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import cookie from '@fastify/cookie';
@@ -218,6 +218,13 @@ export async function buildTestApp(opts: BuildTestAppOptions = {}): Promise<Fast
   // Throttle a 0: los tests necesitan observar la escritura del canario (US-233).
   await app.register(healthRoutes, { readinessThrottleMs: 0 });
 
+  // Los temporales que crea el helper se borran con `app.close()`.
+  const tmpMk = (prefix: string): string => {
+    const d = mkdtempSync(join(tmpdir(), prefix));
+    app.addHook('onClose', async () => rmSync(d, { recursive: true, force: true }));
+    return d;
+  };
+
   if (opts.routes) {
     // Mismo envoltorio que producción: fallos del driver → 502 tipados (US-98).
     const driver = wrapDriverErrors(opts.driver ?? new MockDriver());
@@ -228,8 +235,7 @@ export async function buildTestApp(opts: BuildTestAppOptions = {}): Promise<Fast
     app.decorate('push', pushService);
     await app.register(setupRoutes, {
       prefix: '/api/setup',
-      setupTokenFile:
-        opts.setupTokenFile ?? join(mkdtempSync(join(tmpdir(), 'krakenos-setup-')), 'setup-token'),
+      setupTokenFile: opts.setupTokenFile ?? join(tmpMk('krakenos-setup-'), 'setup-token'),
     });
     await app.register(authRoutes, { prefix: '/api/auth' });
     await app.register(tokensRoutes, { prefix: '/api/tokens' });
@@ -335,8 +341,7 @@ export async function buildTestApp(opts: BuildTestAppOptions = {}): Promise<Fast
       autoBackupDir: opts.autoBackupDir,
       caCertPath: opts.caCertPath,
       mdnsStatus: opts.mdnsStatus,
-      restoreStagingDir:
-        opts.restoreStagingDir ?? join(mkdtempSync(join(tmpdir(), 'krakenos-restore-')), 'staging'),
+      restoreStagingDir: opts.restoreStagingDir ?? join(tmpMk('krakenos-restore-'), 'staging'),
     });
     const gateway = {
       helperPath: '/test/krakenos-helper',
@@ -418,7 +423,7 @@ export async function buildTestApp(opts: BuildTestAppOptions = {}): Promise<Fast
       store: opts.tuyaStore ?? new MemoryJsonStore<TuyaDeviceRecord>(),
     });
     const cameraManager = opts.cameras ?? new MockCameraManager();
-    const recordingDir = mkdtempSync(join(tmpdir(), 'krakenos-rec-'));
+    const recordingDir = tmpMk('krakenos-rec-');
     const recordingService = new RecordingService(app, cameraManager, recordingDir);
     const motionService = new MotionService(app, cameraManager, new HomeEventBus(() => {}), {
       intervalMs: 3_600_000, // sin sondeo en tests; los tests llaman a tick() directamente

@@ -1,10 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { builtinModules, createRequire } from 'node:module';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * El verificador que ejecuta ROOT (`dist/verify-update.js`, `tsup.root.config.ts`) tiene que ser UN
@@ -18,7 +18,7 @@ let out: string;
 let aislado: string;
 
 beforeAll(() => {
-  out = mkdtempSync(join(tmpdir(), 'kraken-verify-bundle-'));
+  out = tmpDir('kraken-verify-bundle-');
   const tsup = createRequire(join(AGENT, 'package.json')).resolve('tsup/dist/cli-default.js');
   execFileSync(
     process.execPath,

@@ -1,5 +1,4 @@
-import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -7,6 +6,7 @@ import {
   FileJsonStore,
   MemoryJsonStore,
 } from '../../src/store/json-store.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** root ignora los bits de permiso → el test de permisos no aplica. */
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
@@ -33,7 +33,7 @@ describe('FileJsonStore', () => {
   let path: string;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'krakenos-jsonstore-'));
+    dir = tmpDir('krakenos-jsonstore-');
     path = join(dir, 'store.json');
   });
 

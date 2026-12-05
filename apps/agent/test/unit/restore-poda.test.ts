@@ -1,13 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { KEEP_BACKUPS } from '../../src/db/migrate.js';
@@ -17,10 +8,11 @@ import {
   pruneRestoreBackups,
   type RestoreTargets,
 } from '../../src/system/restore.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'kr-poda-'));
+  dir = tmpDir('kr-poda-');
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

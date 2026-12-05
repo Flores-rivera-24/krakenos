@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer as createHttpsServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AsusClient } from '../../src/drivers/asus.transport.js';
@@ -10,6 +9,7 @@ import { RestMikrotikTransport } from '../../src/drivers/mikrotik.transport.js';
 import { OmadaClient } from '../../src/drivers/omada.transport.js';
 import { UnifiClient } from '../../src/drivers/unifi.transport.js';
 import { _resetCacheLan, cerrarDispatcherLan } from '../../src/net/lan-tls.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Las guías de UniFi, Omada, MikroTik y ASUS dicen que el agente acepta el
@@ -22,7 +22,7 @@ let server: Server;
 let base = '';
 
 beforeAll(async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'krakenos-drv-tls-'));
+  const dir = tmpDir('krakenos-drv-tls-');
   const key = join(dir, 'k.pem');
   const cert = join(dir, 'c.pem');
   execFileSync(

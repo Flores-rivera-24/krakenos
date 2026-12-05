@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -11,6 +10,7 @@ import {
   readCertificateValidity,
 } from '../../src/system/tls.js';
 import { ensureLocalCa } from '../../src/crypto/local-ca.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Lógica del certificado TLS (US-241). Los certificados se generan **de verdad**
@@ -21,7 +21,7 @@ import { ensureLocalCa } from '../../src/crypto/local-ca.js';
 
 /** Genera un certificado autofirmado con la validez pedida. */
 function generarCert(dias: number, cn = 'krakenos.local'): string {
-  const dir = mkdtempSync(join(tmpdir(), 'krakenos-tls-'));
+  const dir = tmpDir('krakenos-tls-');
   const cert = join(dir, 'cert.pem');
   execFileSync(
     'openssl',
@@ -79,7 +79,7 @@ describe('classifyCertificateSource (US-241)', () => {
   });
 
   it('reconoce el certificado emitido por la CA local (el que emite local-ca.ts de verdad)', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'krakenos-tls-ca-'));
+    const dir = tmpDir('krakenos-tls-ca-');
     await ensureLocalCa({
       certsDir: join(dir, 'certs'),
       keysDir: join(dir, 'keys'),

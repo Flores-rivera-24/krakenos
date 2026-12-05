@@ -1,12 +1,10 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResponderSocket } from '../../src/discovery/mdns-responder.js';
 import { buildServer } from '../../src/server.js';
+import { tmpDir } from '../helpers/tmp.js';
 
-const tokenTemporal = (): string =>
-  join(mkdtempSync(join(tmpdir(), 'krakenos-setup-')), 'setup-token');
+const tokenTemporal = (): string => join(tmpDir('krakenos-setup-'), 'setup-token');
 
 const NICS = {
   eth0: [

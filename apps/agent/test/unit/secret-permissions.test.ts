@@ -1,5 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -7,6 +6,7 @@ import {
   isGroupOrWorldAccessible,
   secretPermissionsApply,
 } from '../../src/config/secret-permissions.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 describe('secret-permissions (US-79, F8)', () => {
   it('isGroupOrWorldAccessible detecta bits de grupo/otros', () => {
@@ -53,7 +53,7 @@ describe('secret-permissions (US-79, F8)', () => {
   describe('contra el sistema de ficheros real', () => {
     let dir: string;
     beforeAll(() => {
-      dir = mkdtempSync(join(tmpdir(), 'kraken-secrets-'));
+      dir = tmpDir('kraken-secrets-');
     });
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

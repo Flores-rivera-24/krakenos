@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { encryptArchive, packArchive, type ArchiveEntry } from '../../src/system/backup.js';
 import { stageRestoreFromFileAsync } from '../../src/system/restore.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Restauración por **streaming** (US-233 / AUD3-15).
@@ -20,7 +20,7 @@ import { stageRestoreFromFileAsync } from '../../src/system/restore.js';
 const PASS = 'restaurar-larga-1';
 
 function sandbox(): { dir: string; archive: string; staging: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'krakenos-restore-'));
+  const dir = tmpDir('krakenos-restore-');
   return { dir, archive: join(dir, 'copia.kbk'), staging: join(dir, 'staging') };
 }
 

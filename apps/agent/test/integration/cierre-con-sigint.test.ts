@@ -1,12 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateJwtKeys, keyPathsFromDir } from '../../src/crypto/keys.js';
 import { shutdownSignals } from '../../src/system/shutdown.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * El cierre con una señal real (US-280).
@@ -82,7 +82,7 @@ describe.skipIf(process.platform === 'win32')('cierre con SIGINT del agente real
     'con %s sale con 0 y deja el WAL volcado',
     { timeout: 90_000 },
     async (senal) => {
-      tmp = mkdtempSync(join(tmpdir(), 'krakenos-sigint-'));
+      tmp = tmpDir('krakenos-sigint-');
       const estado = join(tmp, 'estado');
       mkdirSync(join(estado, 'prisma'), { recursive: true });
       const keys = keyPathsFromDir(join(estado, 'keys'));

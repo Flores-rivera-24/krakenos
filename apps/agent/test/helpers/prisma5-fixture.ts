@@ -1,7 +1,7 @@
-import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpDir } from './tmp.js';
 
 /**
  * Fixture de Prisma 5 (US-276): una base SQLite SINTÉTICA escrita por Prisma 5.22.0 y
@@ -58,7 +58,7 @@ export function leerOraculo(): Oraculo {
 
 /** Copia la fixture a un directorio temporal (nunca se abre la versionada: dejaría `-wal`). */
 export function copiarFixture(): { dir: string; dbFile: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'kr-p5-'));
+  const dir = tmpDir('kr-p5-');
   const dbFile = join(dir, 'prisma5.db');
   copyFileSync(PRISMA5_DB, dbFile);
   return { dir, dbFile };

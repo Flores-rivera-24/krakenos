@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FfmpegExec } from '../../src/cameras/ffmpeg.js';
 import { RtspCameraManager, type CameraDefinition } from '../../src/cameras/rtsp.cameras.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 const okExec: FfmpegExec = async () => ({
   stdout: Buffer.from([0xff, 0xd8, 0xff]),
@@ -28,7 +28,7 @@ describe('RtspCameraManager (US-148)', () => {
     let dir: string;
     let path: string;
     beforeAll(() => {
-      dir = mkdtempSync(join(tmpdir(), 'kraken-cams-'));
+      dir = tmpDir('kraken-cams-');
       path = join(dir, 'cameras.json');
     });
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -58,7 +58,7 @@ describe('RtspCameraManager (US-148)', () => {
   describe('streaming HLS (US-185)', () => {
     let hlsDir: string;
     beforeAll(() => {
-      hlsDir = mkdtempSync(join(tmpdir(), 'kraken-hls-'));
+      hlsDir = tmpDir('kraken-hls-');
     });
     afterAll(() => rmSync(hlsDir, { recursive: true, force: true }));
 

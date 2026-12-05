@@ -1,5 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -7,9 +6,10 @@ import {
   ProcessUpdateRunner,
   type UpdateExec,
 } from '../../src/system/process-update-runner.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 function tmpDbFile(content = 'DB-ANTES'): string {
-  const dir = mkdtempSync(join(tmpdir(), 'krakenos-upd-'));
+  const dir = tmpDir('krakenos-upd-');
   const db = join(dir, 'app.db');
   writeFileSync(db, content);
   return db;
@@ -175,7 +175,7 @@ describe('ProcessUpdateRunner', () => {
  */
 describe('ProcessUpdateRunner — deps opcionales (US-232)', () => {
   function withManifest(content: string): string {
-    const dir = mkdtempSync(join(tmpdir(), 'krakenos-deps-'));
+    const dir = tmpDir('krakenos-deps-');
     const file = join(dir, 'extra-deps.json');
     writeFileSync(file, content);
     return file;
@@ -198,7 +198,7 @@ describe('ProcessUpdateRunner — deps opcionales (US-232)', () => {
   });
 
   it('no reinstala lo que ya declara el package.json del agente (un manifiesto viejo las subiría a la última versión)', async () => {
-    const agentDir = mkdtempSync(join(tmpdir(), 'krakenos-agent-'));
+    const agentDir = tmpDir('krakenos-agent-');
     writeFileSync(
       join(agentDir, 'package.json'),
       JSON.stringify({ dependencies: { 'node-ssh': '13.2.1', mqtt: '5.16.1' } }),
@@ -260,7 +260,7 @@ describe('ProcessUpdateRunner — deps opcionales (US-232)', () => {
 // La copia previa a la actualización lleva credenciales (la base entera): 0600 como pre-migrate.
 describe('createDefaultSnapshot — modo del snapshot', () => {
   it('VACUUM INTO deja el snapshot en 0600', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kraken-snap-'));
+    const dir = tmpDir('kraken-snap-');
     const dbFile = join(dir, 'a.db');
     const dest = join(dir, 'a.db.pre-update');
     await createDefaultSnapshot(() => {})(dbFile, dest);
@@ -269,7 +269,7 @@ describe('createDefaultSnapshot — modo del snapshot', () => {
   });
 
   it('la copia de respaldo (si VACUUM falla) también queda en 0600', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kraken-snap-'));
+    const dir = tmpDir('kraken-snap-');
     const dbFile = join(dir, 'a.db');
     writeFileSync(dbFile, 'esto no es SQLite'); // VACUUM INTO falla → cae a copyFile
     const dest = join(dir, 'a.db.pre-update');

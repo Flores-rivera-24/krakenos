@@ -2,7 +2,6 @@ import { createPrivateKey, createPublicKey, createSign, createVerify } from 'nod
 import {
   chmodSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -10,7 +9,6 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -26,6 +24,7 @@ import {
 } from '../../src/crypto/keys.js';
 import { Keyring } from '../../src/auth/keyring.js';
 import { loadOrCreateSecretbox } from '../../src/config/secretbox.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * `crypto/keys.ts`: el par RS256 de los JWT, la clave de secretbox y la rotación, hechos
@@ -52,7 +51,7 @@ const sinTemporales = (dir: string) =>
   readdirSync(dir).filter((f) => f.endsWith('.tmp') || f.startsWith('.'));
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'kraken-keys-'));
+  root = tmpDir('kraken-keys-');
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

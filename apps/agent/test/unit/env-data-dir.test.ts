@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetAgentPathsForTests } from '../../src/config/paths.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * `KRAKENOS_DATA_DIR` mueve TODO el estado, también las claves JWT y los certificados: las
@@ -23,7 +23,7 @@ async function cargarEnv() {
 
 describe('rutas relativas del .env y KRAKENOS_DATA_DIR', () => {
   it('con KRAKENOS_DATA_DIR: claves JWT, secretbox y certificados salen del mismo árbol', async () => {
-    const raiz = mkdtempSync(join(tmpdir(), 'krakenos-datadir-'));
+    const raiz = tmpDir('krakenos-datadir-');
     mkdirSync(join(raiz, 'keys'));
     writeFileSync(join(raiz, 'keys', 'jwt-private.pem'), 'priv-no-es-un-secreto');
     writeFileSync(join(raiz, 'keys', 'jwt-public.pem'), 'pub-no-es-un-secreto');
@@ -43,8 +43,8 @@ describe('rutas relativas del .env y KRAKENOS_DATA_DIR', () => {
   });
 
   it('una ruta ABSOLUTA no cuelga de KRAKENOS_DATA_DIR', async () => {
-    const raiz = mkdtempSync(join(tmpdir(), 'krakenos-datadir-'));
-    const otra = mkdtempSync(join(tmpdir(), 'krakenos-otra-'));
+    const raiz = tmpDir('krakenos-datadir-');
+    const otra = tmpDir('krakenos-otra-');
     writeFileSync(join(otra, 'priv.pem'), 'a-no-es-un-secreto');
     writeFileSync(join(otra, 'pub.pem'), 'b-no-es-un-secreto');
     vi.stubEnv('KRAKENOS_DATA_DIR', raiz);

@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ensureLocalCa } from '../../src/crypto/local-ca.js';
 import { buildTestApp } from '../helpers/app.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * `GET /api/system/ca-cert`: el certificado PÚBLICO de la CA local. Sin auth, y
@@ -20,7 +20,7 @@ describe('GET /api/system/ca-cert', () => {
   let appMezclado: FastifyInstance;
 
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'kraken-cacert-'));
+    dir = tmpDir('kraken-cacert-');
     await ensureLocalCa({
       certsDir: join(dir, 'certs'),
       keysDir: join(dir, 'keys'),
