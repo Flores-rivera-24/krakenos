@@ -172,11 +172,11 @@ export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
   }, [pathname, collapsed]);
 
   // «Sistema» se fija bajo la lista; el resto de grupos se desplaza.
-  const pinnedGroup = navGroups.find((g) => g.label === 'Sistema');
+  const pinnedGroup = navGroups.find((g) => g.id === 'sistema');
   const scrollGroups = navGroups.filter((g) => g !== pinnedGroup);
 
   const renderGroup = (group: (typeof navGroups)[number], gi: number) => (
-    <div key={group.label} className="space-y-1">
+    <div key={group.id} className="space-y-1">
       {collapsed ? (
         gi > 0 && <div className="mx-2 my-1.5 border-t border-kr-muted" />
       ) : (
