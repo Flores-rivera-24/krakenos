@@ -77,7 +77,8 @@ describe('ci.yml (job release)', () => {
   it('es el único job con `contents: write` y el workflow sigue en solo lectura', () => {
     expect(cabecera(release)).toMatch(/permissions:\s*\n\s+contents: write/);
     expect(CI.match(/^\s+contents: write$/gm)).toHaveLength(1);
-    expect(CI).toMatch(/^permissions:\n {2}contents: read$/m);
+    // Solo `contents: read` a nivel de workflow: un permiso más arriba lo heredarían todos los jobs.
+    expect(CI).toMatch(/^permissions:\n {2}contents: read\n(?! )/m);
   });
 
   it('espera a TODO job bloqueante (la lista sale del propio YAML)', () => {
@@ -152,6 +153,15 @@ describe('ci.yml (job release)', () => {
       release.indexOf('gh release upload'),
     );
     expect(release).toContain('release/sbom/*.spdx.json --clobber');
+  });
+
+  it('syft se instala solo tras verificar su sha256 (en release y en el ensayo)', () => {
+    for (const j of [release, J['release-ensayo'] ?? '']) {
+      const paso = pasoQue(j, '- name: Instalar syft');
+      const check = paso.indexOf('sha256sum --check');
+      expect(check).toBeGreaterThan(-1);
+      expect(check).toBeLessThan(paso.indexOf('install -m'));
+    }
   });
 
   it('genera los SBOM con sbom.mjs tras reunir los archivos', () => {
