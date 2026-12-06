@@ -65,6 +65,17 @@ describe('GettingStarted — primeros pasos (US-145)', () => {
   });
 });
 
+describe('GettingStarted · roles que no son admin', () => {
+  it('un viewer no pide /api/integrations (sería un 403 en consola)', async () => {
+    localStorage.clear();
+    getIntegrations.mockReset().mockResolvedValue([]);
+    useAuthStore.setState({ user: { id: 'u3', email: 'v@k.test', role: 'viewer' } } as never);
+    const { container } = renderCard();
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(getIntegrations).not.toHaveBeenCalled();
+  });
+});
+
 describe('GettingStarted · icono de la cabecera', () => {
   it('usa Router y no Rocket (un router es lo que se conecta primero)', async () => {
     const { readFileSync } = await import('node:fs');

@@ -1,5 +1,6 @@
 import type {
   DiscoverySuggestion,
+  DomainState,
   IntegrationConfigInfo,
   IntegrationDomain,
   IntegrationKindSchema,
@@ -18,8 +19,9 @@ import { ProductArt, type ProductArtKind } from '@/components/ui/product-art';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Slideover } from '@/components/ui/slideover';
 import { adoptSuggestion, dismissSuggestion, getDiscovery, scanDiscovery } from '@/lib/discovery';
-import { ApiRequestError } from '@/lib/api';
+import { api, ApiRequestError } from '@/lib/api';
 import { describeError } from '@/lib/errors';
+import { type EstadosConocidos, parseEstados } from '@/lib/integration-states';
 import { type TranslationKey, useT } from '@/lib/i18n';
 import { useAuthStore } from '@/store/auth.store';
 import { toast } from '@/store/toast.store';
@@ -57,6 +59,33 @@ function guideToArtKind(guide: IntegrationGuide): ProductArtKind {
   if (guide.icon === 'FlaskConical') return 'demo';
   return CATEGORY_ART[guide.category] ?? 'unknown';
 }
+
+/** Orden y nombre visible de cada dominio en el estado que ven los roles sin acceso a la config. */
+const DOMAIN_ORDER: IntegrationDomain[] = [
+  'driver',
+  'vpn',
+  'iot',
+  'cameras',
+  'firewall',
+  'vlan',
+  'qos',
+  'dns',
+];
+const DOMAIN_NAME_KEYS: Record<IntegrationDomain, TranslationKey> = {
+  driver: 'connect.domain.driver',
+  vpn: 'connect.domain.vpn',
+  iot: 'connect.domain.iot',
+  cameras: 'connect.domain.cameras',
+  firewall: 'connect.domain.firewall',
+  vlan: 'connect.domain.vlan',
+  qos: 'connect.domain.qos',
+  dns: 'connect.domain.dns',
+};
+const STATE_LABEL_KEYS: Record<DomainState, TranslationKey> = {
+  configured: 'connect.connected',
+  demo: 'layout.driver.demo',
+  'not-configured': 'domain.notConfigured.title',
+};
 
 /** Dominio de la guía → dominio del backend (`camera` es singular en las guías). */
 const GUIDE_DOMAIN: Record<GuideDomain, IntegrationDomain> = {
@@ -137,6 +166,9 @@ export function ConnectPage() {
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState<Extract<CardAction, { type: 'wizard' }> | null>(null);
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
+  // Roles que no son admin: no leen la config (`/api/integrations` es solo de admin), solo el
+  // estado por dominio de `/api/integrations/status`.
+  const [estados, setEstados] = useState<EstadosConocidos | null>(null);
   // Sugerencias del auto-descubrimiento (US-175). Best-effort: si falla, la
   // página funciona igual (solo desaparece la sección "Detectados en tu red").
   const [suggestions, setSuggestions] = useState<DiscoverySuggestion[]>([]);
@@ -147,7 +179,8 @@ export function ConnectPage() {
     setLoading(true);
     setError(null);
     try {
-      setViews(await getIntegrations());
+      if (isAdmin) setViews(await getIntegrations());
+      else setEstados(parseEstados(await api.get<unknown>('/integrations/status')));
     } catch (err) {
       setError(describeError(err, t('connect.loadError')));
     } finally {
@@ -160,7 +193,7 @@ export function ConnectPage() {
     } catch {
       setSuggestions([]);
     }
-  }, [t]);
+  }, [t, isAdmin]);
 
   useEffect(() => {
     void load();
@@ -417,21 +450,47 @@ export function ConnectPage() {
           ))}
         </div>
       ) : (
-        sections.map((section) => (
-          <section key={section.labelKey} className="space-y-3">
-            <h2 className="text-kr-lg font-semibold text-kr-primary">{t(section.labelKey)}</h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {section.guides.map((guide) => (
-                <ConnectCard
-                  key={guide.id}
-                  guide={guide}
-                  connected={isConnected(guide)}
-                  onClick={() => onCardClick(guide)}
-                />
-              ))}
-            </div>
-          </section>
-        ))
+        <>
+          {!isAdmin && estados && (
+            <section className="space-y-3">
+              <h2 id="connect-estado" className="text-kr-lg font-semibold text-kr-primary">
+                {t('connect.status.title')}
+              </h2>
+              <ul
+                aria-labelledby="connect-estado"
+                className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
+              >
+                {DOMAIN_ORDER.map((domain) => (
+                  <li
+                    key={domain}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-kr bg-kr-surface px-3 py-2 text-kr-sm"
+                  >
+                    <span className="text-kr-primary">{t(DOMAIN_NAME_KEYS[domain])}</span>
+                    <span className="text-kr-secondary">
+                      {estados[domain] ? t(STATE_LABEL_KEYS[estados[domain]]) : '—'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {sections.map((section) => (
+            <section key={section.labelKey} className="space-y-3">
+              <h2 className="text-kr-lg font-semibold text-kr-primary">{t(section.labelKey)}</h2>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {section.guides.map((guide) => (
+                  <ConnectCard
+                    key={guide.id}
+                    guide={guide}
+                    connected={isAdmin && isConnected(guide)}
+                    adminOnly={!isAdmin}
+                    onClick={() => onCardClick(guide)}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+        </>
       )}
 
       {/* Consulta de compatibilidad de hardware (US-208). */}
@@ -468,19 +527,23 @@ export function ConnectPage() {
 interface ConnectCardProps {
   guide: IntegrationGuide;
   connected: boolean;
+  /** Quien no es administrador no conecta: la tarjeta lo dice y no hace nada. */
+  adminOnly: boolean;
   onClick: () => void;
 }
 
 /** Tarjeta clicable de una integración: render del producto + nombre + dificultad + estado. */
-function ConnectCard({ guide, connected, onClick }: ConnectCardProps) {
+function ConnectCard({ guide, connected, adminOnly, onClick }: ConnectCardProps) {
   const t = useT();
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={adminOnly}
       className={cn(
         'group flex h-full items-start gap-3 rounded-xl border border-kr bg-kr-surface p-4 text-left transition-all duration-150',
         'hover:-translate-y-0.5 hover:border-kr-accent hover:shadow-kr-glow-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-kr-ring',
+        adminOnly && 'cursor-default hover:translate-y-0 hover:border-kr hover:shadow-none',
       )}
     >
       <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-kr-muted bg-kr-elevated transition-colors group-hover:border-kr-accent-glow">
@@ -500,6 +563,9 @@ function ConnectCard({ guide, connected, onClick }: ConnectCardProps) {
           <span className="block truncate text-kr-xs text-kr-muted">{guide.vendor}</span>
         )}
         <span className="block text-kr-xs text-kr-secondary">{t(TIER_HINT[guide.tier])}</span>
+        {adminOnly && (
+          <span className="block text-kr-xs text-kr-secondary">{t('connect.adminOnly')}</span>
+        )}
       </span>
     </button>
   );

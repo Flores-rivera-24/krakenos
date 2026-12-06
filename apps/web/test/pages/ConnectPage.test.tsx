@@ -1,5 +1,5 @@
 import type { IntegrationField } from '@krakenos/types';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,6 +76,7 @@ describe('ConnectPage', () => {
     apiMock.put.mockReset().mockResolvedValue({});
     apiMock.post.mockReset().mockResolvedValue({});
     useToastStore.setState({ toasts: [] });
+    useAuthStore.setState({ user: { id: 'u1', email: 'a@k.test', role: 'admin' } } as never);
   });
 
   it('agrupa las guías en secciones amables por categoría', async () => {
@@ -136,6 +137,62 @@ describe('ConnectPage', () => {
     await user.click(card);
 
     expect(await screen.findByText('PÁGINA VPN')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('ConnectPage — roles que no son admin', () => {
+  const STATUS = {
+    states: {
+      driver: 'configured',
+      vpn: 'demo',
+      iot: 'not-configured',
+      cameras: 'not-configured',
+      firewall: 'not-configured',
+      vlan: 'not-configured',
+      qos: 'not-configured',
+      dns: 'not-configured',
+    },
+  };
+
+  beforeEach(() => {
+    apiMock.get.mockReset().mockImplementation(async (path: string) => {
+      if (path === '/integrations/status') return STATUS;
+      if (path === '/integrations') throw new Error('un no-admin no debe pedir /integrations');
+      return { suggestions: [] };
+    });
+    useToastStore.setState({ toasts: [] });
+    useAuthStore.setState({ user: { id: 'u2', email: 'm@k.test', role: 'member' } } as never);
+  });
+
+  it('pide /status y nunca /integrations', async () => {
+    renderPage();
+    await screen.findByText('Estado de tus integraciones');
+    const rutas = apiMock.get.mock.calls.map((c) => c[0]);
+    expect(rutas).toContain('/integrations/status');
+    expect(rutas).not.toContain('/integrations');
+  });
+
+  it('muestra el estado una vez por dominio y ninguna tarjeta como «Conectado»', async () => {
+    renderPage();
+    const bloque = await screen.findByRole('list', { name: 'Estado de tus integraciones' });
+    expect(within(bloque).getAllByRole('listitem')).toHaveLength(8);
+    expect(within(bloque).getByText('Router').closest('li')).toHaveTextContent('Conectado');
+    expect(within(bloque).getByText('VPN').closest('li')).toHaveTextContent('Demostración');
+    expect(within(bloque).getByText('Cámaras').closest('li')).toHaveTextContent('Sin configurar');
+    // el único «Conectado» es el del bloque de estado, no el de una tarjeta
+    expect(screen.getAllByText('Conectado')).toHaveLength(1);
+  });
+
+  it('cada tarjeta avisa de que solo un administrador conecta y no abre el asistente', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const card = await screen.findByRole('button', { name: /OpenWrt/ });
+    expect(card).toBeDisabled();
+    expect(
+      within(card).getByText('Solo un administrador puede conectar integraciones.'),
+    ).toBeVisible();
+    await user.click(card);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
