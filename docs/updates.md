@@ -195,6 +195,10 @@ libre. Si algo de eso falta, **no se instala nada** y la tarjeta dice por qué (
   Inicio. En el navegador, la página se reconecta sola.
 - **Si el equipo se reinicia a mitad:** el estado queda en `actualizacion.json` y la tarjeta lo muestra al volver. El «en curso»
   que no se libera solo se trata en la sección «Si se queda en curso para siempre», más arriba.
+- **Si Windows se reinicia a mitad de una actualización:** la tarea `\KrakenOS\Recuperar` se dispara al arrancar, con un
+  minuto de retraso, y mira en qué fase quedó. Si la versión nueva ya estaba instalada y responde, la marca como correcta. Si no
+  responde, **revierte**: restaura la base de datos y reinstala la versión anterior, como en una actualización fallida. Si se
+  interrumpió antes de instalar (fase de verificación), no revierte nada y deja constancia de que sigue instalada la versión anterior.
 - **Desde la 0.2.0, la primera vez es a mano.** Las versiones anteriores a esta no traen la tarea. Instala la versión nueva
   con su instalador (encima, como hasta ahora); desde esa, la tarjeta ofrece **Actualizar ahora**. Sin la tarea, la tarjeta
   dice que hace falta y no muestra botón ni comando.

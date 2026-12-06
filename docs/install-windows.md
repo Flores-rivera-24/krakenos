@@ -109,6 +109,9 @@ Como cualquier programa de Windows (Configuración → Aplicaciones, busca Krake
 desinstalador quita el servicio, las reglas del cortafuegos, la CA del almacén de confianza de este
 equipo, la tarea de renovación y los programas.
 
+- **La carpeta `C:\ProgramData\KrakenOS-admin` se borra siempre** al desinstalar (el instalador marca su creación en el registro
+  y el desinstalador la borra con esa marca). No guarda datos tuyos: solo el instalador de la versión anterior, la copia de Node
+  de la tarea de actualización, el estado y los registros de las actualizaciones.
 - **Los datos se conservan** en `C:\ProgramData\KrakenOS`. Para borrarlos, marca «Eliminar los datos de
   aplicación» al desinstalar (viene desmarcada), o usa `/PURGEDATA` en una desinstalación silenciosa.
   Borrarlos **no se puede deshacer**: exporta antes una copia cifrada (ver [Recuperación](recovery.md)).
