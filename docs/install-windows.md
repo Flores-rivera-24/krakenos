@@ -75,14 +75,15 @@ Los **móviles y otros dispositivos** deben instalar una vez el certificado de l
 
 ## Dónde vive cada cosa
 
-| Qué                                                         | Dónde                                         |
-| ----------------------------------------------------------- | --------------------------------------------- |
-| Programa, Node.js incluido y ventana                        | `C:\Program Files\KrakenOS\`                  |
-| Datos: configuración (`.env`), base de datos, claves, HTTPS | `C:\ProgramData\KrakenOS\`                    |
-| Registros del servicio                                      | `C:\ProgramData\KrakenOS\logs\`               |
-| Servicio de Windows                                         | `KrakenOS`                                    |
-| Renovación semanal del certificado                          | tarea programada `\KrakenOS\RenovarTLS`       |
-| Registro de errores de la instalación                       | `C:\Program Files\KrakenOS\install-error.log` |
+| Qué                                                                       | Dónde                                         |
+| ------------------------------------------------------------------------- | --------------------------------------------- |
+| Programa, Node.js incluido y ventana                                      | `C:\Program Files\KrakenOS\`                  |
+| Datos: configuración (`.env`), base de datos, claves, HTTPS               | `C:\ProgramData\KrakenOS\`                    |
+| Registros del servicio                                                    | `C:\ProgramData\KrakenOS\logs\`               |
+| Actualización: tarea de SYSTEM, estado y registro (`logs\actualizar.log`) | `C:\ProgramData\KrakenOS-admin\`              |
+| Servicio de Windows                                                       | `KrakenOS`                                    |
+| Renovación semanal del certificado                                        | tarea programada `\KrakenOS\RenovarTLS`       |
+| Registro de errores de la instalación                                     | `C:\Program Files\KrakenOS\install-error.log` |
 
 Los ajustes (`HOST`, `PORT`…) están en el `.env` de la carpeta de datos. Tras cambiarlos, reinicia el
 servicio **KrakenOS** desde `services.msc`. Si cambias `PORT`, la regla del cortafuegos y el origen de
@@ -90,11 +91,14 @@ HTTPS siguen apuntando al puerto anterior: la forma segura es volver a ejecutar 
 
 ## Actualizar
 
-**Sin actualización automática en Windows todavía:** la tarjeta de **Ajustes → Sistema →
-Actualizaciones** no ofrece el botón. Para actualizar, descarga y verifica el instalador de la versión
-nueva y ejecútalo **encima** de la instalación actual. El instalador detiene el servicio de la versión
-anterior, copia los archivos y lo vuelve a registrar; **tus datos, claves y certificado se
-conservan**, y el `.env` no se toca (salvo el puerto, si el que tenías está ocupado).
+**Si tienes la 0.2.0, instala la versión nueva a mano una vez:** descarga y verifica el instalador de la versión
+nueva y ejecútalo **encima** de la instalación actual, como hasta ahora. Desde esa, la tarjeta de **Ajustes → Sistema →
+Actualizaciones** ofrece **Actualizar ahora**, con confirmación. Durante la instalación KrakenOS se reinicia y la ventana de
+escritorio se cierra; al terminar se vuelve a abrir sola en la sesión de quien la tenía abierta, o desde el menú Inicio si no
+vuelve (por ejemplo, porque se cerró la sesión). Detalles en [Actualizaciones](updates.md).
+
+El instalador detiene el servicio de la versión anterior, copia los archivos y lo vuelve a registrar; **tus datos, claves y
+certificado se conservan**, y el `.env` no se toca (salvo el puerto, si el que tenías está ocupado).
 
 Antes de actualizar, conviene exportar una copia cifrada desde **Ajustes → Sistema → Copia de
 seguridad** (ver [Recuperación](recovery.md)).
