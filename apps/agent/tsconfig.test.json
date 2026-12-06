@@ -12,7 +12,7 @@
   // `readings` sustituyó, sin que nada protestara. Al medirlo salieron 113
   // errores (59 aquí y 54 en la web), casi todos fixtures afirmando una forma
   // que el contrato ya no tiene.
-  "extends": "./tsconfig.json",
+  "extends": "./tsconfig.src.json",
   "compilerOptions": {
     "noEmit": true,
     // Sin esto hereda `incremental: true` de la base y reutiliza el

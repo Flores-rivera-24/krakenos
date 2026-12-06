@@ -24,6 +24,7 @@ export default defineConfig({
   platform: 'node',
   target: 'node24',
   outDir: 'dist',
+  tsconfig: 'tsconfig.src.json',
   clean: true,
   sourcemap: true,
   noExternal: ['@krakenos/types'],

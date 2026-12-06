@@ -19,6 +19,7 @@ export default defineConfig({
   platform: 'node',
   target: 'node24',
   outDir: 'dist',
+  tsconfig: 'tsconfig.src.json',
   clean: false,
   splitting: false,
   sourcemap: false,

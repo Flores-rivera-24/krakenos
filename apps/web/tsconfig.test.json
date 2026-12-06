@@ -7,7 +7,7 @@
   //
   // `types` añade lo que la app no necesita pero los tests sí: los matchers de
   // `@testing-library/jest-dom` y los tipos de Node para `vitest.config.ts`.
-  "extends": "./tsconfig.json",
+  "extends": "./tsconfig.app.json",
   "compilerOptions": {
     "composite": false,
     "noEmit": true,
