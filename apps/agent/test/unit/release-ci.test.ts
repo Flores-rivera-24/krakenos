@@ -139,6 +139,26 @@ describe('ci.yml (job release)', () => {
     expect(release.split('--notes-file').length).toBe(2);
   });
 
+  it('atestigua la procedencia (SLSA) de los archivos y de sus SBOM, con los permisos justos', () => {
+    expect(cabecera(release)).toMatch(/^ {6}id-token: write\b/m);
+    expect(cabecera(release)).toMatch(/^ {6}attestations: write\b/m);
+    const paso = pasoQue(release, 'actions/attest-build-provenance');
+    expect(paso).toMatch(/^actions\/attest-build-provenance@[0-9a-f]{40} # v\d+\.\d+\.\d+/);
+    const sujetos = /subject-path: \|\n((?: {12}\S.*\n?)+)/.exec(paso)?.[1] ?? '';
+    for (const g of ['*.deb', '*.pkg.tar.zst', '*.tar.gz', '*.exe', 'sbom/*.spdx.json'])
+      expect(sujetos, g).toContain(`release/${g}`);
+    // Va antes de subir nada a la release.
+    expect(release.indexOf('actions/attest-build-provenance')).toBeLessThan(
+      release.indexOf('gh release upload'),
+    );
+    expect(release).toContain('release/sbom/*.spdx.json --clobber');
+  });
+
+  it('genera los SBOM con sbom.mjs tras reunir los archivos', () => {
+    expect(release).toContain('node scripts/release/sbom.mjs release "$VERSION"');
+    expect(release.indexOf('assemble.mjs')).toBeLessThan(release.indexOf('sbom.mjs'));
+  });
+
   it('crea la release como borrador y verifica el tag', () => {
     expect(release).toMatch(/gh release create [^\n]*--draft/);
     expect(release).toContain('--verify-tag');
@@ -228,7 +248,7 @@ describe('ci.yml (job release-ensayo)', () => {
   it('usa los mismos scripts que release, con las mismas invocaciones', () => {
     const nombres = (j: string) =>
       new Set(invocaciones(j).map((l) => /release\/([\w-]+)\.mjs/.exec(l)?.[1]));
-    expect(nombres(ensayo)).toEqual(new Set(['assemble', 'sign-manifest', 'notes']));
+    expect(nombres(ensayo)).toEqual(new Set(['assemble', 'sbom', 'sign-manifest', 'notes']));
     const delEnsayo = invocaciones(ensayo).map(sinSangria);
     const deRelease = invocaciones(release).map(sinSangria);
     for (const l of deRelease.filter((x) => !x.includes('notes.mjs')))
@@ -237,6 +257,17 @@ describe('ci.yml (job release-ensayo)', () => {
     expect(ensayo).toMatch(/pattern: krakenos-\{deb-\*,arch,portable-\*,setup-win-x64\}/);
     expect(/needs: \[([^\]]*)\]/.exec(ensayo)?.[1]).toContain('instalador-windows');
     expect(ensayo).toMatch(/fetch-depth: 0/);
+  });
+
+  it('genera y comprueba los SBOM pero NO atestigua nada (la atestación es pública y permanente)', () => {
+    expect(cab).not.toMatch(/id-token/);
+    expect(cab).not.toMatch(/attestations/);
+    expect(ensayo.replace(/^\s*#.*$/gm, '')).not.toMatch(/attest/);
+    expect(ensayo).toContain('node scripts/release/sbom.mjs release "$VERSION"');
+    const paso = ensayo.slice(ensayo.indexOf('- name: Comprobar el resultado'));
+    expect(paso).toContain('release/sbom/');
+    expect(paso).toContain('spdxVersion');
+    expect(paso).toContain('"fastify"');
   });
 
   it('comprueba los archivos y re-verifica la firma', () => {

@@ -45,6 +45,22 @@ Los archivos se adjuntan desde la integración continua, y la versión se crea c
 aparece en la página de versiones ni se puede descargar hasta que se publica a mano, después de
 revisarla.
 
+## Verificar el origen del paquete
+
+Además de la suma, cada archivo de la release lleva una atestación de procedencia (SLSA) en el registro
+público de Sigstore. Con la [CLI de GitHub](https://cli.github.com/) (`gh`) puedes comprobarla:
+
+```bash
+gh attestation verify krakenos_<versión>_amd64.deb --repo Flores-rivera-24/krakenos
+```
+
+Si sale `Verification succeeded`, el archivo lo construyó la integración continua de este repositorio desde
+el tag de esa versión, y no se tocó después. A diferencia de `SHA256SUMS`, no depende de quién controle la
+página de versiones. Junto a cada archivo se adjunta su inventario de componentes (SBOM, formato SPDX) como
+`krakenos_<versión>_amd64.deb.spdx.json`, y también está atestiguado.
+
+Solo vale a partir de la próxima versión publicada: la v0.2.0 no trae atestaciones ni SBOM.
+
 ## Construir el `.deb`
 
 Se construye en una máquina Linux **de la misma arquitectura** que el paquete (no hay compilación
