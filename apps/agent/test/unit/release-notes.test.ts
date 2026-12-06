@@ -57,6 +57,12 @@ describe('parseCommit', () => {
     ['fix: foo US-3: bar', 'foo: bar'],
     ['fix: arregla algo, #12, y más', 'arregla algo, y más'],
     ['fix: arregla algo #12', 'arregla algo'],
+    ['fix: arregla #12.', 'arregla.'],
+    ['fix: x; #12; y', 'x; y'],
+    ['fix: foo (ver #12) bar', 'foo bar'],
+    ['fix: algo (x, #12)', 'algo (x)'],
+    ['fix: arregla C#12', 'arregla C#12'],
+    ['fix: arregla el paso #12 del asistente', 'arregla el paso #12 del asistente'],
   ])('limpia %j → %j sin puntuación huérfana', (entrada, salida) => {
     expect(parseCommit(entrada)?.text).toBe(salida);
   });
@@ -246,6 +252,17 @@ describe('CLI notes.mjs', () => {
     expect(r.stdout).toContain('- cambia algo');
     expect(r.stdout).not.toContain('explicación interna');
     expect(r.stdout).not.toContain('ya no hay X');
+  });
+
+  it('un cuerpo de commit con \\x1e no inventa un commit (el separador es NUL, que git no deja en un mensaje)', () => {
+    commit('feat: antiguo');
+    git('tag', 'v0.1.0');
+    commit('feat: uno\n\ncuerpo con \x1e feat: falso');
+    git('tag', 'v0.2.0');
+    const r = cli('v0.2.0');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('- uno');
+    expect(r.stdout).not.toContain('falso');
   });
 
   it('sin tag previo sale con 1 y lo dice', () => {
