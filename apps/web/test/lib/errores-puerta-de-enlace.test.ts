@@ -36,6 +36,12 @@ const CASOS = [
     status: 409,
     es: 'Este apartado todavía no está conectado. Conéctalo en «Conectar» para poder hacer cambios.',
   },
+  // Armar la alarma con la alarma sonando o en cuenta atrás (`AlarmBusyError`, 409).
+  {
+    code: 'ALARM_ACTIVE',
+    status: 409,
+    es: 'La alarma está sonando o en cuenta atrás: desármala con el PIN.',
+  },
 ] as const;
 
 describe.each(CASOS)('describeError: $code', (caso) => {

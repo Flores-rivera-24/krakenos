@@ -95,6 +95,8 @@ export const esCore = {
   // Dominio sin conectar (instalación nueva): el copy del agente, verbatim.
   'errors.code.DOMAIN_NOT_CONFIGURED':
     'Este apartado todavía no está conectado. Conéctalo en «Conectar» para poder hacer cambios.',
+  // Armar la alarma con la alarma sonando o en cuenta atrás (409): el copy del agente, verbatim.
+  'errors.code.ALARM_ACTIVE': 'La alarma está sonando o en cuenta atrás: desármala con el PIN.',
 
   // --- Escenas (US-166) ---
   'scenes.icon.night': 'Buenas noches',

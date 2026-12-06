@@ -2,7 +2,8 @@
 
 Esta guía explica cómo usar KrakenOS como una aplicación más: con su icono, su propia ventana y sin
 terminal en el uso diario. Es para quien ya tiene KrakenOS instalado (o lo va a instalar). El porqué de
-las decisiones está en [`adr-app-escritorio.md`](adr-app-escritorio.md).
+las decisiones está en [`adr-instalable.md`](adr-instalable.md), que sustituye en parte a
+[`adr-app-escritorio.md`](adr-app-escritorio.md).
 
 ## Cómo funciona
 

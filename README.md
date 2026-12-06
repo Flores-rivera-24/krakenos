@@ -155,7 +155,7 @@ pnpm prod   # dependencias, claves, build, migraciones y arranque (API e interfa
 - **HTTPS:** `cd apps/agent && pnpm ca:local` y `HTTPS_ENABLED=true` en `.env`.
 
 Para abrir KrakenOS como aplicación de escritorio, instala la interfaz como app desde Edge o Chrome
-([opciones y límites](docs/adr-app-escritorio.md)). Acceso desde fuera de casa:
+([opciones y límites](docs/adr-instalable.md)). Acceso desde fuera de casa:
 [`docs/remote-access.md`](docs/remote-access.md).
 
 ## Conectar dispositivos
