@@ -119,8 +119,8 @@ export async function denyServiceDelete({ dataDir, serviceSid, run, fs }) {
     const lineas = stdout.split(/\r?\n/).map((l) => l.trim());
     if (!lineas.includes('OWNER:S-1-5-32-544'))
       throw new Error(`el dueño de ${dir} no es Administradores: la denegación no se sostendría`);
-    const hay = lineas.some((l) =>
-      new RegExp(`^${serviceSid}\\|Delete(, Synchronize)?\\|Deny\\|False$`).test(l),
+    const hay = ['Delete', 'Delete, Synchronize'].some((r) =>
+      lineas.includes(`${serviceSid}|${r}|Deny|False`),
     );
     if (!hay) throw new Error(`la denegación de borrar ${dir} no quedó en su ACL`);
   }
@@ -153,12 +153,8 @@ export async function installTaskNode({ installDir, adminDir, fs }) {
   return destino;
 }
 
-const xmlEsc = (s) =>
-  String(s)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+const XML_ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+const xmlEsc = (s) => String(s).replace(/[&<>"]/g, (c) => XML_ESC[c]);
 
 /** XML de la tarea: SYSTEM, sin límite de batería, una sola instancia; `recover` la arranca al iniciar Windows. */
 export function updateTaskXml({ nodeExe, script, workDir, recover }) {

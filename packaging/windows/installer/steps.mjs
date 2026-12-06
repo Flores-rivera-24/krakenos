@@ -57,7 +57,8 @@ export async function ok(run, cmd, args, opciones) {
 export async function hayMarca(run, nombre, ruta) {
   const r = await run('reg.exe', ['query', MARCA_HKLM, '/v', nombre]);
   // Igualdad exacta del valor (`reg query` lo imprime como `DataDir    REG_SZ    <ruta>`):
-  // una ruta que solo CONTIENE la nuestra no es la marca.
+  // una ruta que solo CONTIENE la nuestra no es la marca. `nombre` lo pone el código y va escapado:
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   const valor = new RegExp(
     `^\\s*${nombre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+REG_SZ\\s+(.*?)\\s*$`,
     'im',
