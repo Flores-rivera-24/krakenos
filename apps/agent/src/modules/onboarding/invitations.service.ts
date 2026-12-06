@@ -177,8 +177,8 @@ export class InvitationsService {
           displayName: body.displayName?.trim() || row.displayName,
           passwordHash,
           role,
-          // Mismo criterio que el alta por admin (US-176).
           ...(body.locale ? { locale: body.locale } : {}),
+          // Mismo criterio que el alta por admin (US-176).
           uiMode: role === 'kid' || role === 'guest' ? 'simple' : 'advanced',
           ...(row.accountExpiresAt !== null ? { expiresAt: row.accountExpiresAt } : {}),
         },
