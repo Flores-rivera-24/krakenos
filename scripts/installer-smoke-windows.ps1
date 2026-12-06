@@ -848,6 +848,128 @@ function Show-UpdateDiag {
   Write-Host ('HKLM Version: ' + (Get-ItemProperty $KrakenKey -ErrorAction SilentlyContinue).Version)
   Get-Service KrakenOS -ErrorAction SilentlyContinue | Out-Host
   Show-InstallErrorLog
+  Show-RastrosDelInstalador
+  # Un instalador que sale con error: se repite como SYSTEM, con y sin la ventana, para separar causas.
+  $paso = @($e.result.steps) | Where-Object { $_.detail -match 'instalador (anterior )?sali' } | Select-Object -First 1
+  if ($paso) { Show-DiagInstaladorSystem }
+}
+
+# Dónde pudo dejar rastro la corrida como SYSTEM. NSIS no escribe log en una release: es lo que haya, reciente y con pinta de instalador.
+function Show-RastrosDelInstalador {
+  Write-Host '--- rastros recientes del instalador (últimos 20 min)'
+  $desde = (Get-Date).AddMinutes(-20)
+  $sitios = @((Join-Path (Get-AdminDir) 'logs'), (Join-Path $env:ProgramFiles 'KrakenOS'), 'C:\Windows\Temp', 'C:\Windows\SystemTemp', $env:TEMP) |
+    Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+  $visto = $false
+  foreach ($d in $sitios) {
+    $fs = @(Get-ChildItem -LiteralPath $d -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -gt $desde -and $_.Name -match '(?i)kraken|nsis|nsx|inst|setup' -and $_.Name -notin 'actualizar.log', 'install-error.log' } |
+        Select-Object -First 6)
+    foreach ($f in $fs) {
+      $visto = $true
+      Write-Host ("--- {0} ({1} bytes, {2:HH:mm:ss})" -f $f.FullName, $f.Length, $f.LastWriteTime)
+      Get-Content -LiteralPath $f.FullName -Tail 30 -ErrorAction SilentlyContinue | Out-Host
+    }
+  }
+  if (-not $visto) { Write-Host ("  (ninguno en: {0})" -f ($sitios -join ', ')) }
+}
+
+# Ejecuta un programa como SYSTEM con una tarea transitoria (como la de actualizar) y espera a que deje `$Salida`.
+function Invoke-ComoSystem([string]$Exe, [string]$Argumentos, [string]$Salida, [int]$Segundos) {
+  $ruta = '\KrakenOS-diag\'
+  Remove-Item -LiteralPath $Salida -Force -ErrorAction SilentlyContinue
+  try {
+    $a = New-ScheduledTaskAction -Execute $Exe -Argument $Argumentos
+    $p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskPath $ruta -TaskName 'krdiag' -Action $a -Principal $p -Force | Out-Null
+    Start-ScheduledTask -TaskPath $ruta -TaskName 'krdiag'
+    $fin = (Get-Date).AddSeconds($Segundos)
+    while (-not (Test-Path -LiteralPath $Salida) -and (Get-Date) -lt $fin) { Start-Sleep -Milliseconds 500 }
+    if (-not (Test-Path -LiteralPath $Salida)) { return "(sin resultado en $Segundos s)" }
+    Start-Sleep -Seconds 1
+    return (Get-Content -LiteralPath $Salida -Raw)
+  } catch { return "(no se pudo probar: $($_.Exception.Message))" }
+  finally { Unregister-ScheduledTask -TaskPath $ruta -TaskName 'krdiag' -Confirm:$false -ErrorAction SilentlyContinue }
+}
+
+# Repite el instalador de la 0.0.2 como SYSTEM, sin la ventana y con ella, y con dos formas de lanzarlo (la de actualizar.mjs: `spawn` de
+# node con tuberías y ventana oculta, y `Start-Process`). Solo corre en un run rojo, una vez: el estado de la máquina ya es el de un fallo.
+function Show-DiagInstaladorSystem {
+  if ($script:DiagSystemHecho -or -not $Fixtures) { return }
+  $script:DiagSystemHecho = $true
+  Write-Host '--- diagnóstico: el instalador de la 0.0.2 repetido como SYSTEM'
+  try {
+    $fin = (Get-Date).AddSeconds(90)
+    while ((Get-ScheduledTask -TaskPath '\KrakenOS\' -TaskName 'Actualizar' -ErrorAction SilentlyContinue).State -eq 'Running' -and (Get-Date) -lt $fin) { Start-Sleep -Seconds 2 }
+    Write-Host ('  la tarea Actualizar está: ' + (Get-ScheduledTask -TaskPath '\KrakenOS\' -TaskName 'Actualizar' -ErrorAction SilentlyContinue).State)
+    $dir = Join-Path $env:ProgramFiles 'KrakenOS'
+    $exe = (Resolve-Path (Join-Path $Fixtures 'rel-0.0.2\KrakenOS-Setup-0.0.2-x64.exe')).Path
+    $node = Join-Path $dir 'node\node.exe'
+    if (-not (Test-Path -LiteralPath $node)) { $node = (Get-Command node -ErrorAction Stop).Source }
+    $w = Join-Path $env:RUNNER_TEMP 'kr-diag-system'
+    New-Item -ItemType Directory -Force $w | Out-Null
+    @'
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+const [, , exe, cwd, out] = process.argv;
+const t = Date.now();
+let o = '';
+const fin = (r) => writeFileSync(out, JSON.stringify({ ...r, ms: Date.now() - t, salida: o.slice(-400) }));
+const p = spawn(exe, ['/S'], { cwd, windowsHide: true });
+p.stdout.on('data', (d) => (o += d));
+p.stderr.on('data', (d) => (o += d));
+p.on('error', (e) => fin({ error: String(e) }));
+p.on('close', (c) => fin({ code: c }));
+'@ | Set-Content -LiteralPath (Join-Path $w 'spawn.mjs') -Encoding UTF8
+    @'
+param([string]$Exe, [string]$Salida)
+$r = [ordered]@{}
+$r.usuario = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$r.temp = $env:TEMP
+try { $f = Join-Path $env:TEMP 'kr-diag.tmp'; Set-Content $f x; Remove-Item $f; $r.escribeTemp = $true } catch { $r.escribeTemp = $_.Exception.Message }
+try { $r.sha256Instalador = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash } catch { $r.sha256Instalador = $_.Exception.Message }
+$p = Start-Process -FilePath $Exe -ArgumentList '/S' -Wait -PassThru
+$r.code = $p.ExitCode
+($r | ConvertTo-Json -Compress) | Set-Content -LiteralPath $Salida
+'@ | Set-Content -LiteralPath (Join-Path $w 'ps.ps1') -Encoding UTF8
+    $admin = Get-AdminDir
+    $codigo = { param($t) if ($t -match '"code":\s*(-?\d+)') { [int]$Matches[1] } else { $null } }
+
+    Get-Process -Name 'krakenos-window' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Write-Host '  [1] sin ventana, SYSTEM, spawn de node (como actualizar.mjs):'
+    $t1 = Invoke-ComoSystem $node ('"{0}" "{1}" "{2}" "{3}"' -f (Join-Path $w 'spawn.mjs'), $exe, $admin, (Join-Path $w 'o1.json')) (Join-Path $w 'o1.json') 300
+    Write-Host "      $t1"
+    $c1 = & $codigo $t1
+    Show-InstallErrorLog
+
+    $t2 = $null; $c2 = $null
+    if ($c1 -ne 0) {
+      Write-Host '  [2] sin ventana, SYSTEM, Start-Process de PowerShell (sin tuberías ni ventana oculta; vuelca usuario, TEMP y el SHA-256 del instalador visto por SYSTEM):'
+      $t2 = Invoke-ComoSystem 'powershell.exe' ('-NoProfile -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}"' -f (Join-Path $w 'ps.ps1'), $exe, (Join-Path $w 'o2.json')) (Join-Path $w 'o2.json') 300
+      Write-Host "      $t2"
+      $c2 = & $codigo $t2
+      Show-InstallErrorLog
+    }
+
+    $c3 = $null
+    if ($c1 -eq 0) {
+      $v = $null
+      try { $v = Start-Process -FilePath (Join-Path $dir 'krakenos-window.exe') -PassThru; Start-Sleep -Seconds 5; $v.Refresh() } catch { }
+      if ($v -and -not $v.HasExited) {
+        Write-Host "  [3] CON la ventana abierta (pid $($v.Id)), SYSTEM, spawn de node:"
+        $t3 = Invoke-ComoSystem $node ('"{0}" "{1}" "{2}" "{3}"' -f (Join-Path $w 'spawn.mjs'), $exe, $admin, (Join-Path $w 'o3.json')) (Join-Path $w 'o3.json') 300
+        Write-Host "      $t3"
+        $c3 = & $codigo $t3
+        Write-Host ('      la ventana sigue viva tras el instalador: ' + [bool](Get-Process -Id $v.Id -ErrorAction SilentlyContinue))
+        Show-InstallErrorLog
+      } else { Write-Host '  [3] no se pudo dejar la ventana viva en el runner: sin esta prueba' }
+    }
+
+    if ($c1 -eq 0 -and $c3 -eq 0) { Write-Host '  CONCLUSIÓN: como SYSTEM el instalador sale con 0 con y sin ventana: el fallo depende del estado previo o de la tarea Actualizar (el lock, node-<sha>.exe, la carpeta de trabajo), no de SYSTEM ni de la ventana.' }
+    elseif ($c1 -eq 0 -and $null -ne $c3) { Write-Host "  CONCLUSIÓN: sin ventana sale con 0 y con la ventana abierta sale con ${c3}: como SYSTEM el instalador no consigue cerrar la ventana de otra sesión." }
+    elseif ($c1 -ne 0 -and $c2 -eq 0) { Write-Host "  CONCLUSIÓN: sale con ${c1} si lo lanza node con tuberías y ventana oculta (windowsHide) y con 0 con Start-Process: el problema es CÓMO lo lanza actualizar.mjs." }
+    elseif ($c1 -ne 0) { Write-Host "  CONCLUSIÓN: sin ventana y como SYSTEM sale con ${c1} con las dos formas de lanzarlo: el instalador no funciona como SYSTEM (mira usuario, TEMP y SHA-256 arriba)." }
+  } catch { Write-Host "  (el diagnóstico falló: $($_.Exception.Message))" }
 }
 
 function AssertU([bool]$Cond, [string]$Msg) {
