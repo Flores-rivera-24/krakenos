@@ -512,6 +512,44 @@ describe('autorización exhaustiva de escritura (US-89)', () => {
   });
 
   /**
+   * `GET /api/integrations` lleva la config no secreta (IP y usuario del router, `tapoEmail`):
+   * solo admin. El resto de roles lee `/api/integrations/status` (solo dominio → estado).
+   */
+  describe('config de integraciones (auditoría 2026-11-24)', () => {
+    it.each(['member', 'kid', 'guest', 'viewer'] as const)(
+      '%s no puede leer GET /api/integrations (403) pero sí /status',
+      async (role) => {
+        const token = signAccess(app, await seedUser(app, { email: `${role}@int.test`, role }));
+        const cfg = await app.inject({
+          method: 'GET',
+          url: '/api/integrations',
+          headers: authHeader(token),
+        });
+        expect(cfg.statusCode).toBe(403);
+        const status = await app.inject({
+          method: 'GET',
+          url: '/api/integrations/status',
+          headers: authHeader(token),
+        });
+        expect(status.statusCode).toBe(200);
+      },
+    );
+
+    it('un admin sí lee GET /api/integrations (200)', async () => {
+      const token = signAccess(
+        app,
+        await seedUser(app, { email: 'admin@int.test', role: 'admin' }),
+      );
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/integrations',
+        headers: authHeader(token),
+      });
+      expect(res.statusCode).toBe(200);
+    });
+  });
+
+  /**
    * US-250 — GATE del epic K5. Mismo fallo que AUD3-02 con las cámaras, en otra
    * superficie: el registro de consultas DNS y el desglose de tráfico por aparato
    * los leía **cualquier autenticado** (incluidos `kid` y `guest`) y cualquier

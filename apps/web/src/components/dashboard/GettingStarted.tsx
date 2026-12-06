@@ -37,6 +37,8 @@ export function GettingStarted() {
   const [iotDone, setIotDone] = useState(false);
 
   useEffect(() => {
+    // Solo el administrador lee la config: para los demás roles `/api/integrations` es un 403.
+    if (role !== 'admin') return;
     let active = true;
     getIntegrations()
       .then((domains) => {
@@ -48,7 +50,7 @@ export function GettingStarted() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [role]);
 
   // Solo el administrador conecta equipos; y no molestamos si ya está descartada o
   // si lo esencial (red + un dispositivo IoT) ya está conectado.

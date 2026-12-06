@@ -343,13 +343,13 @@ function SecurityControls({
         <Row label={t('security.tokenTtl')} htmlFor={`${uid}-ttl`}>
           <Select
             id={`${uid}-ttl`}
-            value={settings.accessTokenTtl}
+            // El servidor recorta a 1 h (`SETTING_BOUNDS.accessTokenTtl`): un valor guardado mayor se muestra como 1 h.
+            value={Number(settings.accessTokenTtl) > 3600 ? '3600' : settings.accessTokenTtl}
             disabled={!isAdmin}
             onChange={(e) => void guardar('accessTokenTtl', e.target.value)}
           >
             <option value="900">{t('security.ttl.15m')}</option>
             <option value="3600">{t('security.ttl.1h')}</option>
-            <option value="28800">{t('security.ttl.8h')}</option>
           </Select>
         </Row>
         <Row label={t('security.loginLimit')} htmlFor={`${uid}-limit`}>
