@@ -141,16 +141,17 @@ describe('ci.yml compila la ventana y corre cargo test', () => {
     expect(job).toMatch(/cargo clippy --locked -- -D warnings/);
     expect(job).toMatch(/tauri build --no-bundle/);
     expect(job).toMatch(/hashFiles\('apps\/window\/src-tauri\/Cargo\.lock'\)/);
-    expect(job).toMatch(/upload-artifact@v\d+[\s\S]*retention-days:\s*7/);
+    expect(job).toMatch(/upload-artifact@[0-9a-f]{40} # v\d+[\s\S]*retention-days:\s*7/);
     // bloquea: ya pasó las pasadas verdes en main
     expect(job).not.toMatch(/continue-on-error/);
   });
 
   it('el job solo usa las acciones que ya usa el resto del workflow, a un tag mayor', () => {
     expect(job).not.toBe('');
-    const fuera = [...job.matchAll(/uses:\s*(\S+)/g)]
+    // acción fijada por SHA de commit, con su tag en comentario: `actions/x@<40 hex> # vN.N.N`
+    const fuera = [...job.matchAll(/uses:\s*(\S+(?:[ \t]+#[ \t]*\S+)?)/g)]
       .map((x) => x[1] as string)
-      .filter((u) => !/^(actions|pnpm)\/[\w-]+@v\d+$/.test(u));
+      .filter((u) => !/^(actions|pnpm)\/[\w-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/.test(u));
     expect(fuera).toEqual([]);
   });
 });
