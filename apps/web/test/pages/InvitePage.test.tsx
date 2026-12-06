@@ -72,6 +72,7 @@ describe('InvitePage — aceptar una invitación (US-272)', () => {
       expect(onboardingMock.acceptInvitation).toHaveBeenCalledWith('tok-123', {
         password: 'la-mia-1234',
         displayName: 'Persona Nueva',
+        locale: 'es',
       }),
     );
     expect(setSession).toHaveBeenCalled();

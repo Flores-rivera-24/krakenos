@@ -1,5 +1,5 @@
 import type { Id, IsoDateTime } from './common.js';
-import type { UserRole } from './auth.js';
+import type { Locale, UserRole } from './auth.js';
 
 /**
  * Las dos formas de que alguien nuevo entre en el hogar, sin abrir la puerta a
@@ -75,6 +75,8 @@ export interface AcceptInvitationRequest {
   password: string;
   /** Puede corregir el nombre que puso el admin. */
   displayName?: string;
+  /** Idioma activo de la UI de quien acepta; sin él, el default de la cuenta. */
+  locale?: Locale;
 }
 
 // ---------------------------------------------------------------------------
