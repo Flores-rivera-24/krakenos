@@ -1268,7 +1268,8 @@ export const en: Record<TranslationKey, string> = {
   'connect.wizardTitle': 'Connect {name}',
   'connect.wizardSubtitle': 'We guide you step by step',
   'connect.connected': 'Connected',
-  'connect.adminOnly': 'Only an administrator can connect integrations.',
+  'connect.adminOnlyIntro':
+    'Only an administrator can connect integrations. Here you can see the status of each one.',
   'connect.status.title': 'Status of your integrations',
   'connect.domain.driver': 'Router',
   'connect.domain.vpn': 'VPN',
