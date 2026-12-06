@@ -93,6 +93,10 @@ export class AlarmService {
   private readonly ultimosAvisosVitales = new Map<string, number>();
   /** Último fail-safe ejecutado (ms). `-Infinity` → el primer barrido lo corre. */
   private lastFailSafeMs = Number.NEGATIVE_INFINITY;
+  /** Comprobación fail-safe en vuelo (null si no hay). Guarda de reentrada: no se solapan. */
+  private failSafeInFlight: Promise<void> | null = null;
+  /** `stop()` llamado: una comprobación en vuelo se descarta sin auditar (la DB puede estar cerrada). */
+  private stopped = false;
   /** ¿Ya se AUDITÓ la caída actual del IoT? Solo se marca al auditar. Se rearma al volver a leerse. */
   private iotOutageNotified = false;
   /** ¿Ya se registró en el log la caída actual? */
@@ -278,8 +282,29 @@ export class AlarmService {
     // caído se detecta igual de bien con granularidad de 30 s.
     if (nowMs - this.lastFailSafeMs >= FAIL_SAFE_INTERVAL_MS) {
       this.lastFailSafeMs = nowMs;
-      await this.failSafeCheck();
+      this.launchFailSafe();
     }
+  }
+
+  /**
+   * Lanza el fail-safe SIN esperarlo: consulta hardware IoT que puede tardar o colgarse, y
+   * el barrido de 1 s lleva las cuentas atrás de entrada/salida (y el disparo). Si la anterior
+   * sigue en curso no se lanza otra; su rechazo se registra (nunca un unhandledRejection).
+   * El fail-safe solo avisa (audit/log): no cambia el estado de la alarma.
+   */
+  private launchFailSafe(): void {
+    if (this.failSafeInFlight) return;
+    const run = this.failSafeCheck()
+      .catch((err) => this.app.log.warn({ err }, '[alarm] la comprobación de sensores falló'))
+      .finally(() => {
+        if (this.failSafeInFlight === run) this.failSafeInFlight = null;
+      });
+    this.failSafeInFlight = run;
+  }
+
+  /** Resuelve cuando no queda ninguna comprobación fail-safe en vuelo (tests y cierre). */
+  async failSafeSettled(): Promise<void> {
+    await this.failSafeInFlight;
   }
 
   /**
@@ -302,6 +327,7 @@ export class AlarmService {
       this.iotOutageNotified = false;
     }
     const config = await this.getConfig();
+    if (this.stopped) return;
     const vigilados = activa ? config.sensorDeviceIds : [];
     // La lista se pide igualmente para los detectores de humo: va por la vista
     // cacheada de US-229 (TTL 5 s + single-flight), compartida con los otros
@@ -312,6 +338,7 @@ export class AlarmService {
     // sensor vigilado, con el nombre de un sensor que quizá está perfectamente. Un fallo
     // de lectura es un único aviso del IoT, con su causa, y no juzga a los sensores.
     const lectura = await this.leerDispositivos();
+    if (this.stopped) return;
     if (!lectura.ok) {
       // El log avisa una vez por caída; la AUDITORÍA solo se da por emitida cuando de verdad se
       // emite. Marcarla estando desarmada «consumía» el aviso: si luego se armaba con el IoT aún
@@ -387,7 +414,7 @@ export class AlarmService {
   > {
     if (this.iot.notConfigured) return { ok: false, causa: 'IoT sin configurar' };
     try {
-      return { ok: true, devices: await this.iot.listDevices() };
+      return { ok: true, devices: await withActionTimeout(() => this.iot.listDevices()) };
     } catch (err) {
       const causa = err instanceof Error && err.message ? err.message : 'error desconocido';
       return { ok: false, causa: causa.slice(0, 120) };
@@ -398,6 +425,7 @@ export class AlarmService {
 
   start(): void {
     if (this.loop) return;
+    this.stopped = false;
     // Movimiento de cámara vigilada / sensor IoT vigilado / modo away (auto-armado).
     this.bus.subscribe((event) => {
       void this.onBusEvent(event).catch((err) =>
@@ -470,6 +498,7 @@ export class AlarmService {
   }
 
   stop(): void {
+    this.stopped = true;
     this.loop?.stop();
     this.loop = null;
   }
