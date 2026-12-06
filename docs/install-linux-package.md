@@ -16,15 +16,15 @@ el repositorio. Son la alternativa a `scripts/install.sh`. Esta guía está escr
   [Paquete portable](../README.md#paquete-portable-carpeta).
 - Requiere **systemd**. Sin systemd el paquete se instala, pero no configura HTTPS ni arranca el servicio:
   deja HTTPS pendiente y el mensaje de la instalación dice qué ejecutar cuando haya systemd.
-- No hay repositorio apt ni firma del paquete. A partir de la próxima versión, el `.deb` se adjunta a
-  la página de versiones del repositorio (ver [Descargar y verificar](#descargar-y-verificar)); mientras
-  una versión no lo traiga, se construye desde el repositorio (siguiente apartado) y se instala desde
-  el archivo.
+- No hay repositorio apt ni firma del paquete. El `.deb` se adjunta a la página de versiones del
+  repositorio (ver [Descargar y verificar](#descargar-y-verificar)). Las versiones anteriores a la 0.3.0
+  no lo traen: para ellas, se construye desde el repositorio (siguiente apartado) y se instala desde el
+  archivo.
 
 ## Descargar y verificar
 
-A partir de la próxima versión, cada versión publicada en la página de versiones (_Releases_) del
-repositorio trae, para Linux, cinco archivos (los dos `.deb`, amd64 y arm64; el paquete de Arch, x86_64; y los
+Desde la 0.3.0, cada versión publicada en la página de versiones (_Releases_) del repositorio trae,
+para Linux, cinco archivos (los dos `.deb`, amd64 y arm64; el paquete de Arch, x86_64; y los
 dos portables `.tar.gz`), además del instalador de Windows, más `SHA256SUMS` y el manifiesto que usa el actualizador de la app.
 Descarga el paquete de tu arquitectura junto con `SHA256SUMS` en la misma carpeta y verifica. Por
 ejemplo, para el `.deb` de amd64 (sustituye `<versión>`, p. ej. `0.3.0`, por la que quieras):
@@ -279,9 +279,9 @@ y guárdala fuera del servidor (ver [Recuperación](recovery.md)).
 
 ## Paquete de Arch (`pacman`)
 
-Para Arch Linux y CachyOS, **x86_64**. No hay repositorio ni AUR. A partir de la próxima versión se adjunta a
-la página de versiones (ver [Descargar y verificar](#descargar-y-verificar)); mientras una versión no
-lo traiga, se construye desde el repositorio y se instala desde el archivo. El paquete hace lo mismo
+Para Arch Linux y CachyOS, **x86_64**. No hay repositorio ni AUR. Se adjunta a la página de
+versiones (ver [Descargar y verificar](#descargar-y-verificar)); las versiones anteriores a la 0.3.0 no
+lo traen: para ellas, se construye desde el repositorio y se instala desde el archivo. El paquete hace lo mismo
 que el `.deb` (usuario `krakenos`, HTTPS por defecto, servicio habilitado, enlace de `/setup`, la
 misma carpeta de código, datos y configuración) y requiere **systemd**; sin él se instala, deja HTTPS
 pendiente y el mensaje dice qué ejecutar.
