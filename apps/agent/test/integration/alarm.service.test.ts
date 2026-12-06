@@ -95,6 +95,7 @@ describe('AlarmService (US-188)', () => {
     // Vence la entrada → dispara: sirena ON + auditoría.
     clock = 11_000;
     await service.tick();
+    await service.failSafeSettled();
     expect(service.getStateSync().phase).toBe('triggered');
     expect(iot.setCalls).toContainEqual({ id: 'siren', on: true });
     expect(auditSpy).toHaveBeenCalledWith(expect.objectContaining({ action: 'alarm.triggered' }));
@@ -362,10 +363,12 @@ describe('AlarmService (US-188)', () => {
 
       iot.devices.find((d) => d.id === 'humo-cocina')!.reachable = false;
       await service.tick();
+      await service.failSafeSettled();
       // El reloj avanza más allá de la ventana del fail-safe: si no, el segundo
       // barrido ni siquiera lo ejecutaría y «no repite» pasaría solo.
       clock += 31_000;
       await service.tick();
+      await service.failSafeSettled();
 
       const faults = avisos(auditSpy, 'alarm.sensor_fault');
       expect(faults).toHaveLength(1);
@@ -385,12 +388,15 @@ describe('AlarmService (US-188)', () => {
 
       det.reachable = false;
       await service.tick();
+      await service.failSafeSettled();
       det.reachable = true;
       clock += 31_000;
       await service.tick();
+      await service.failSafeSettled();
       det.reachable = false;
       clock += 31_000;
       await service.tick();
+      await service.failSafeSettled();
 
       expect(avisos(auditSpy, 'alarm.sensor_fault')).toHaveLength(2);
       auditSpy.mockRestore();
@@ -438,8 +444,10 @@ describe('AlarmService (US-188)', () => {
     await service.armAlarm('away', 'ana@x');
 
     await service.tick();
+    await service.failSafeSettled();
     clock += 31_000;
     await service.tick();
+    await service.failSafeSettled();
     const faults = () => auditSpy.mock.calls.filter((c) => c[0].action === 'alarm.sensor_fault');
     expect(faults()).toHaveLength(1);
     expect(faults()[0]![0].detail).toContain('hue');
@@ -448,9 +456,11 @@ describe('AlarmService (US-188)', () => {
     down = false;
     clock += 31_000;
     await service.tick();
+    await service.failSafeSettled();
     down = true;
     clock += 31_000;
     await service.tick();
+    await service.failSafeSettled();
     expect(faults()).toHaveLength(2);
     auditSpy.mockRestore();
   });
@@ -464,7 +474,9 @@ describe('AlarmService (US-188)', () => {
 
     iot.devices.find((d) => d.id === 'sensor-door')!.reachable = false;
     await service.tick();
+    await service.failSafeSettled();
     await service.tick(); // segundo barrido: no repite el aviso
+    await service.failSafeSettled();
     const faults = auditSpy.mock.calls.filter((c) => c[0].action === 'alarm.sensor_fault');
     expect(faults).toHaveLength(1);
     expect(faults[0]![0].detail).toContain('Puerta');
@@ -494,8 +506,10 @@ describe('AlarmService (US-188)', () => {
 
       vi.spyOn(iot, 'listDevices').mockRejectedValue(new Error('broker MQTT caído'));
       await service.tick();
+      await service.failSafeSettled();
       clock += 31_000;
       await service.tick(); // segundo barrido de la misma caída: no repite
+      await service.failSafeSettled();
 
       const f = faults(auditSpy);
       expect(f).toHaveLength(1);
@@ -516,25 +530,30 @@ describe('AlarmService (US-188)', () => {
       vi.spyOn(iot, 'listDevices').mockRejectedValue(new Error('broker MQTT caído'));
 
       await service.tick(); // desarmada: nada que vigilar, nada que auditar
+      await service.failSafeSettled();
       expect(faults(auditSpy)).toHaveLength(0);
 
       await service.armAlarm('away', 'ana@x');
       clock += 31_000;
       await service.tick(); // armada con el IoT AÚN caído: ahora sí
+      await service.failSafeSettled();
       expect(faults(auditSpy)).toHaveLength(1);
       expect(faults(auditSpy)[0]![0].detail).toContain('broker MQTT caído');
 
       clock += 31_000;
       await service.tick(); // sigue la misma caída: no repite
+      await service.failSafeSettled();
       expect(faults(auditSpy)).toHaveLength(1);
 
       // Desarmar y volver a armar con el IoT todavía caído es otro armado a ciegas: avisa otra vez.
       await service.disarmAlarm(undefined, 'ana@x');
       clock += 31_000;
       await service.tick();
+      await service.failSafeSettled();
       await service.armAlarm('away', 'ana@x');
       clock += 31_000;
       await service.tick();
+      await service.failSafeSettled();
       expect(faults(auditSpy)).toHaveLength(2);
     });
 
@@ -545,6 +564,7 @@ describe('AlarmService (US-188)', () => {
       await service.setConfig({ sensorDeviceIds: ['sensor-door'], exitDelaySec: 0 });
       vi.spyOn(iot, 'listDevices').mockRejectedValue(new Error('sin red'));
       await service.tick();
+      await service.failSafeSettled();
       expect(faults(auditSpy)).toHaveLength(0);
       auditSpy.mockRestore();
     });
@@ -559,6 +579,7 @@ describe('AlarmService (US-188)', () => {
       });
       await service.armAlarm('away', 'ana@x');
       await service.tick();
+      await service.failSafeSettled();
       const f = faults(auditSpy);
       expect(f).toHaveLength(1);
       expect(f[0]![0].detail).toBe('sensor-fantasma');
@@ -581,12 +602,15 @@ describe('AlarmService (US-188)', () => {
 
       spy.mockRejectedValueOnce(new Error('caída 1'));
       await service.tick();
+      await service.failSafeSettled();
       clock += 31_000;
       await service.tick(); // recupera: el sensor está bien → sin avisos nuevos
+      await service.failSafeSettled();
       expect(faults(auditSpy)).toHaveLength(1);
       spy.mockRejectedValueOnce(new Error('caída 2'));
       clock += 31_000;
       await service.tick();
+      await service.failSafeSettled();
       expect(faults(auditSpy)).toHaveLength(2);
       auditSpy.mockRestore();
     });
@@ -600,6 +624,7 @@ describe('AlarmService (US-188)', () => {
       await service.setConfig({ sensorDeviceIds: ['a', 'b', 'c'], exitDelaySec: 0 });
       await service.armAlarm('away', 'ana@x');
       await service.tick();
+      await service.failSafeSettled();
       const f = faults(auditSpy);
       expect(f).toHaveLength(1);
       expect(f[0]![0].detail).toMatch(/sin configurar/i);
@@ -621,11 +646,13 @@ describe('AlarmService (US-188)', () => {
     for (let i = 0; i < 10; i++) {
       clock += 1_000;
       await service.tick();
+      await service.failSafeSettled();
     }
     expect(listSpy).toHaveBeenCalledTimes(1);
 
     clock += 30_000; // pasada la ventana, vuelve a comprobar los sensores
     await service.tick();
+    await service.failSafeSettled();
     expect(listSpy).toHaveBeenCalledTimes(2);
 
     listSpy.mockRestore();
@@ -728,6 +755,96 @@ describe('AlarmService (US-188)', () => {
       expect(service.getStateSync().phase).toBe('armed');
       await service.armAlarm('night', 'ana@x');
       expect(service.getStateSync().mode).toBe('night');
+    });
+  });
+  describe('el fail-safe no bloquea el barrido de 1 s', () => {
+    const colgado = () => {
+      const iot = new FakeIot();
+      const spy = vi.spyOn(iot, 'listDevices').mockImplementation(() => new Promise(() => {}));
+      return { iot, spy };
+    };
+
+    it('con listDevices colgado, la cuenta atrás de entrada llega a triggered a su hora', async () => {
+      const { iot } = colgado();
+      let clock = 0;
+      const { service, bus } = build(iot, () => clock);
+      vi.spyOn(app, 'audit').mockImplementation(() => {});
+      service.start();
+      await service.setConfig({ cameraIds: ['cam-1'], exitDelaySec: 0, entryDelaySec: 10 });
+      await service.armAlarm('away', 'ana@x');
+      bus.publish({ type: 'motion-detected', cameraId: 'cam-1', cameraName: 'Entrada' });
+      await vi.waitFor(() => expect(service.getStateSync().phase).toBe('entry'));
+
+      clock = 1_000;
+      await service.tick(); // lanza el fail-safe, que se queda colgado
+      clock = 11_000;
+      await service.tick();
+      expect(service.getStateSync().phase).toBe('triggered');
+      service.stop();
+    });
+
+    it('con la comprobación anterior colgada no se lanza otra', async () => {
+      const { iot, spy } = colgado();
+      let clock = 0;
+      const { service } = build(iot, () => clock);
+      await service.setConfig({ sensorDeviceIds: ['sensor-door'], exitDelaySec: 0 });
+      await service.armAlarm('away', 'ana@x');
+      await service.tick();
+      await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+      clock += 31_000;
+      await service.tick();
+      clock += 31_000;
+      await service.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('una comprobación que rechaza se registra y la siguiente vuelve a correr', async () => {
+      const iot = new FakeIot();
+      let clock = 0;
+      const { service } = build(iot, () => clock);
+      await service.setConfig({ sensorDeviceIds: ['sensor-door'], exitDelaySec: 0 });
+      await service.armAlarm('away', 'ana@x');
+      const warn = vi.spyOn(app.log, 'warn').mockImplementation(() => {});
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+      const failing = vi.spyOn(
+        service as unknown as { failSafeCheck: () => Promise<void> },
+        'failSafeCheck',
+      );
+      failing.mockRejectedValueOnce(new Error('boom'));
+      await service.tick();
+      await service.failSafeSettled();
+      clock += 31_000;
+      await service.tick();
+      await service.failSafeSettled();
+      await new Promise((r) => setTimeout(r, 10));
+      process.off('unhandledRejection', unhandled);
+      expect(failing).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ err: expect.any(Error) }),
+        expect.stringContaining('comprobación de sensores'),
+      );
+      expect(unhandled).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('stop() descarta una comprobación en vuelo sin auditar', async () => {
+      const iot = new FakeIot();
+      let release!: (d: IotDevice[]) => void;
+      vi.spyOn(iot, 'listDevices').mockImplementation(() => new Promise((r) => (release = r)));
+      const { service } = build(iot, () => 0);
+      const auditSpy = vi.spyOn(app, 'audit').mockImplementation(() => {});
+      await service.setConfig({ sensorDeviceIds: ['sensor-door'], exitDelaySec: 0 });
+      await service.armAlarm('away', 'ana@x');
+      await service.tick();
+      await vi.waitFor(() => expect(release).toBeDefined());
+      service.stop();
+      release([]); // sin el sensor: sin stop() auditaría alarm.sensor_fault
+      await service.failSafeSettled();
+      expect(auditSpy.mock.calls.filter((c) => c[0].action === 'alarm.sensor_fault')).toHaveLength(
+        0,
+      );
     });
   });
 });
