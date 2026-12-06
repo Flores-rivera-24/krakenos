@@ -76,6 +76,46 @@ describe('alta de usuarios: invitaciones y solicitudes', () => {
       expect(login.statusCode).toBe(200);
     });
 
+    it('quien acepta desde la app en inglés queda con locale en; sin idioma, el default es', async () => {
+      const a = await invitar('ingles@krakenos.test');
+      const resEn = await app.inject({
+        method: 'POST',
+        url: `/api/invitations/redeem/${a.token}`,
+        payload: { password: 'la-mia-1234', locale: 'en' },
+      });
+      expect(resEn.statusCode).toBe(201);
+      expect(resEn.json().user.locale).toBe('en');
+      const guardado = await app.prisma.user.findUnique({
+        where: { email: 'ingles@krakenos.test' },
+      });
+      expect(guardado?.locale).toBe('en');
+
+      const b = await invitar('sin-idioma@krakenos.test');
+      const resDef = await app.inject({
+        method: 'POST',
+        url: `/api/invitations/redeem/${b.token}`,
+        payload: { password: 'la-mia-1234' },
+      });
+      expect(resDef.statusCode).toBe(201);
+      expect(resDef.json().user.locale).toBe('es');
+    });
+
+    it('un locale que no existe en LOCALES se rechaza con 400 y no consume la invitación', async () => {
+      const { token } = await invitar('raro@krakenos.test');
+      const mal = await app.inject({
+        method: 'POST',
+        url: `/api/invitations/redeem/${token}`,
+        payload: { password: 'la-mia-1234', locale: 'xx' },
+      });
+      expect(mal.statusCode).toBe(400);
+      const bien = await app.inject({
+        method: 'POST',
+        url: `/api/invitations/redeem/${token}`,
+        payload: { password: 'la-mia-1234' },
+      });
+      expect(bien.statusCode).toBe(201);
+    });
+
     /**
      * El token solo se guarda hasheado, así que ni el servidor puede volver a
      * enseñarlo. Si la lista lo devolviera, cualquier admin —o cualquiera que

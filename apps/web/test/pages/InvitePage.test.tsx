@@ -2,7 +2,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type * as ReactRouter from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLocale } from '@/lib/i18n';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock('react-router', async (orig) => {
@@ -30,6 +31,8 @@ function renderPage() {
 }
 
 describe('InvitePage — aceptar una invitación (US-272)', () => {
+  afterEach(() => setLocale('es', { persist: false }));
+
   beforeEach(() => {
     navigate.mockClear();
     onboardingMock.previewInvitation.mockReset().mockResolvedValue({
@@ -72,10 +75,30 @@ describe('InvitePage — aceptar una invitación (US-272)', () => {
       expect(onboardingMock.acceptInvitation).toHaveBeenCalledWith('tok-123', {
         password: 'la-mia-1234',
         displayName: 'Persona Nueva',
+        locale: 'es',
       }),
     );
     expect(setSession).toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith('/', { replace: true });
+  });
+
+  it('manda el idioma activo de la UI, no el de por defecto', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole('heading', { name: /Te han invitado/ });
+    await user.type(screen.getByLabelText('Contraseña'), 'la-mia-1234');
+    await user.type(screen.getByLabelText('Confirmar contraseña'), 'la-mia-1234');
+    const crear = screen.getByRole('button', { name: 'Crear mi cuenta' });
+    setLocale('en', { persist: false });
+    await user.click(crear);
+
+    await waitFor(() =>
+      expect(onboardingMock.acceptInvitation).toHaveBeenCalledWith(
+        'tok-123',
+        expect.objectContaining({ locale: 'en' }),
+      ),
+    );
   });
 
   it('no acepta si las dos contraseñas no coinciden', async () => {

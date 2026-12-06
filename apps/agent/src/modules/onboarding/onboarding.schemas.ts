@@ -5,7 +5,7 @@
  * **públicas**, así que lo que no está declarado no entra.
  */
 
-import { USER_ROLES } from '@krakenos/types';
+import { LOCALES, USER_ROLES } from '@krakenos/types';
 
 const errorResponse = {
   type: 'object',
@@ -106,6 +106,7 @@ export const acceptInvitationSchema = {
     properties: {
       password: { type: 'string', minLength: 8, maxLength: 128 },
       displayName: { type: 'string', minLength: 1, maxLength: 80 },
+      locale: { type: 'string', enum: LOCALES },
     },
   },
   response: { 400: errorResponse, 404: errorResponse },
