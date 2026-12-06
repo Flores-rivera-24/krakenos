@@ -217,8 +217,8 @@ describe('checkTaskSddl con ACE repetidas (las que Windows añade)', () => {
     expect(checkTaskSddl('D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;SY)', undefined)).toBe('');
   });
 
-  it('(b) rechaza la segunda copia de SYSTEM sin control total', () => {
-    expect(checkTaskSddl('D:P(A;;FA;;;SY)(A;;GR;;;SY)(A;;FA;;;BA)', undefined)).not.toBe('');
+  it('(b) acepta una copia de SYSTEM sin control total si otra copia es control total', () => {
+    expect(checkTaskSddl('D:P(A;;FA;;;SY)(A;;GR;;;SY)(A;;FA;;;BA)', undefined)).toBe('');
   });
 
   it('(c) rechaza duplicar al servicio con control total (derecho de más en una copia)', () => {
@@ -236,7 +236,7 @@ describe('checkTaskSddl con ACE repetidas (las que Windows añade)', () => {
 
   it('(d) todo mensaje de error incluye el SDDL leído', () => {
     const casos: [string, string | undefined][] = [
-      ['D:P(A;;FA;;;SY)(A;;GR;;;SY)(A;;FA;;;BA)', undefined],
+      ['D:P(A;;GR;;;SY)(A;;FA;;;BA)', undefined],
       [`${BASE_SDDL}(D;;GRGX;;;${SID})`, SID],
       ['D:P(A;;FA;;;SY)', undefined],
       [`${BASE_SDDL}(A;;GRGX;;;BU)`, undefined],
@@ -248,6 +248,30 @@ describe('checkTaskSddl con ACE repetidas (las que Windows añade)', () => {
       expect(m, sddl).not.toBe('');
       expect(m, sddl).toContain(`«${sddl}»`);
     }
+  });
+});
+
+describe('checkTaskSddl con la ACE de lectura que Windows añade a SYSTEM', () => {
+  const SID_LEIDO = 'S-1-5-80-2212540034-1179299243-476180324-3760644169-2800916609';
+  const LITERAL = `D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;${SID_LEIDO})(A;;FR;;;SY)`;
+
+  it('acepta el SDDL literal que deja Windows en \\KrakenOS\\Actualizar', () => {
+    expect(checkTaskSddl(LITERAL, SID_LEIDO)).toBe('');
+  });
+
+  it('rechaza SYSTEM sin ninguna copia de control total, y el mensaje lleva el SDDL', () => {
+    const sddl = `D:(A;;FR;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;${SID_LEIDO})`;
+    const m = checkTaskSddl(sddl, SID_LEIDO);
+    expect(m).toContain('sin control total');
+    expect(m).toContain(`«${sddl}»`);
+  });
+
+  it('sigue rechazando al servicio con una segunda copia de control total', () => {
+    expect(checkTaskSddl(`${LITERAL}(A;;FA;;;${SID_LEIDO})`, SID_LEIDO)).not.toBe('');
+  });
+
+  it('sigue rechazando una denegación añadida a SYSTEM', () => {
+    expect(checkTaskSddl(`${LITERAL}(D;;FA;;;SY)`, SID_LEIDO)).not.toBe('');
   });
 });
 

@@ -188,10 +188,10 @@ const LEER_Y_ARRANCAR = /^(GRGX|FRFX|0x1200a9)$/i;
 
 /**
  * Compara el CONJUNTO de ACE leído de Windows con lo esperado, por SID: SYSTEM y Administradores con control
- * total y, si hay servicio, solo leer y ejecutar. Windows puede devolver una ACE repetida del mismo SID: cada copia
- * se valida por separado (tipo `A`, SID permitido, derechos que casan con su regex), y el conjunto de SIDs tiene que
- * ser exactamente el esperado. Cualquier otra ACE (Users, Authenticated Users…), una denegación o un derecho de más
- * en CUALQUIER copia devuelve el motivo (con el SDDL leído); '' si todo cuadra.
+ * total y, si hay servicio, solo leer y ejecutar. Windows puede añadir una ACE de permiso más (p. ej. `(A;;FR;;;SY)`
+ * además de `FA`): las copias de SYSTEM y Administradores valen con cualquier derecho, con tal de que haya al menos
+ * una de control total. El servicio, en cambio, cada copia tiene que casar con su regex. Cualquier otra ACE (Users,
+ * Authenticated Users…), una denegación o una ACE de más devuelve el motivo (con el SDDL leído); '' si todo cuadra.
  */
 export function checkTaskSddl(sddl, serviceSid) {
   const en = ` en «${sddl}»`;
@@ -203,6 +203,7 @@ export function checkTaskSddl(sddl, serviceSid) {
   ]);
   if (serviceSid) esperadas.set(serviceSid.toUpperCase(), LEER_Y_ARRANCAR);
   const vistos = new Set();
+  const totales = new Set();
   for (const [, ace] of (dacl[1] ?? '').matchAll(/\(([^)]*)\)/g)) {
     const f = (ace ?? '').split(';');
     const [tipo, , derechos = '', , , quien = ''] = f;
@@ -210,11 +211,16 @@ export function checkTaskSddl(sddl, serviceSid) {
     if (f.length < 6 || tipo !== 'A') return `ACE ilegible o que no es de permiso: (${ace})${en}`;
     const re = esperadas.get(sid);
     if (!re) return `ACE inesperada de ${sid}${en}`;
-    if (!re.test(derechos))
+    if (re === TOTAL) {
+      if (TOTAL.test(derechos)) totales.add(sid);
+    } else if (!re.test(derechos)) {
       return `ACE de ${sid} con derechos distintos de los esperados (${derechos})${en}`;
+    }
     vistos.add(sid);
   }
   for (const sid of esperadas.keys()) if (!vistos.has(sid)) return `falta la ACE de ${sid}${en}`;
+  for (const sid of [SID_SYSTEM, SID_ADMINS])
+    if (!totales.has(sid)) return `ACE de ${sid} sin control total${en}`;
   return '';
 }
 
