@@ -35,6 +35,23 @@ Get-FileHash .\KrakenOS-Setup-<versión>-x64.exe -Algorithm SHA256
 Compara el resultado con la línea de ese archivo en `SHA256SUMS`. Es una comprobación de que la
 descarga no se dañó; **no es una firma** y no prueba quién publicó el archivo.
 
+## Verificar el origen del paquete
+
+Además de la suma, cada archivo de la release lleva una atestación de procedencia (SLSA) en el registro
+público de Sigstore. Con la [CLI de GitHub](https://cli.github.com/) (`gh`) puedes comprobarla:
+
+```powershell
+gh attestation verify .\KrakenOS-Setup-<versión>-x64.exe --repo Flores-rivera-24/krakenos --signer-workflow Flores-rivera-24/krakenos/.github/workflows/ci.yml --source-ref refs/tags/v<versión>
+```
+
+Si sale `Verification succeeded`, el archivo lo firmó el workflow `ci.yml` de este repositorio al construir el
+tag `v<versión>`, y no se tocó después. Sin `--signer-workflow` ni `--source-ref`, `gh` solo comprueba que lo
+firmó algún workflow del repositorio, así que conviene pasarlos. A diferencia de `SHA256SUMS`, no depende de quién
+controle la página de versiones. Junto a cada archivo se adjunta su inventario de componentes (SBOM, formato SPDX) como
+`KrakenOS-Setup-<versión>-x64.exe.spdx.json`, y también está atestiguado.
+
+Solo vale a partir de la próxima versión publicada: la v0.2.0 no trae atestaciones ni SBOM.
+
 ## El aviso de SmartScreen
 
 Al abrir el instalador, Windows puede mostrar «Windows protegió su PC». Sale porque el instalador **no

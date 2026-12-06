@@ -932,6 +932,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write # firma de la atestación (OIDC con Sigstore)
+      attestations: write
 
     steps:
       - name: Checkout
@@ -964,6 +966,20 @@ jobs:
           ls -l "$RUNNER_TEMP/dl"
           node scripts/release/assemble.mjs "$RUNNER_TEMP/dl" release "$VERSION"
 
+      # SBOM SPDX por artefacto. syft va fijado a una versión exacta y verificado con su sha256 (como gitleaks).
+      - name: Instalar syft
+        env:
+          SYFT_VERSION: '1.57.2'
+        run: |
+          curl -sSfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" -o syft.tar.gz
+          echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tar.gz" | sha256sum --check -
+          tar -xzf syft.tar.gz syft
+          sudo install -m 0755 syft /usr/local/bin/syft
+          rm syft syft.tar.gz
+
+      - name: Generar los SBOM
+        run: node scripts/release/sbom.mjs release "$VERSION"
+
       # Manifiesto firmado (ed25519) que lee el actualizador del agente. Sin el secreto el paso FALLA a
       # propósito: una release sin firma no se podría instalar desde la app. Va tras SHA256SUMS, así que
       # este no lo incluye (no es un paquete).
@@ -978,6 +994,20 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/release/notes.mjs "$GITHUB_REF_NAME" "$VERSION" release > "$RUNNER_TEMP/notes.md"
 
+      # Procedencia SLSA: `gh attestation verify <archivo> --repo <repo> --signer-workflow <repo>/.github/workflows/ci.yml
+      # --source-ref refs/tags/v<versión>` prueba que lo firmó este workflow al construir ese tag (con solo `--repo`
+      # vale cualquier workflow del repo; el proyecto no firma código). Cubre los seis archivos y sus SBOM. ⚠️ En un repo público la
+      # atestación va al log público de Sigstore y es permanente: por eso solo corre aquí y NO en el ensayo.
+      - name: Atestiguar la procedencia
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/*.deb
+            release/*.pkg.tar.zst
+            release/*.tar.gz
+            release/*.exe
+            release/sbom/*.spdx.json
+
       # Borrador: no es pública hasta que el dueño la publica a mano. Si la release ya existe (creada a
       # mano antes), solo se suben los archivos; --clobber permite repetir el job.
       - name: Adjuntar a la release (borrador)
@@ -990,7 +1020,7 @@ jobs:
               --notes-file "$RUNNER_TEMP/notes.md"
           fi
           gh release upload "$TAG" release/*.deb release/*.pkg.tar.zst release/*.tar.gz release/*.exe release/SHA256SUMS \
-            release/manifest.json release/manifest.json.sig --clobber
+            release/manifest.json release/manifest.json.sig release/sbom/*.spdx.json --clobber
 
   # Ensayo del job `release` en cada PR y push a main: corre los mismos scripts (assemble, sign-manifest,
   # notes) sobre los artefactos de este run y NO publica nada (solo lectura, sin gh release, sin subir
@@ -1032,6 +1062,20 @@ jobs:
           ls -l "$RUNNER_TEMP/dl"
           node scripts/release/assemble.mjs "$RUNNER_TEMP/dl" release "$VERSION"
 
+      # SBOM SPDX por artefacto. syft va fijado a una versión exacta y verificado con su sha256 (como gitleaks).
+      - name: Instalar syft
+        env:
+          SYFT_VERSION: '1.57.2'
+        run: |
+          curl -sSfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" -o syft.tar.gz
+          echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tar.gz" | sha256sum --check -
+          tar -xzf syft.tar.gz syft
+          sudo install -m 0755 syft /usr/local/bin/syft
+          rm syft syft.tar.gz
+
+      - name: Generar los SBOM
+        run: node scripts/release/sbom.mjs release "$VERSION"
+
       # La privada se enmascara línea a línea y solo viaja por $GITHUB_ENV; nunca se imprime.
       - name: Clave de firma efímera
         if: ${{ github.event_name != 'push' }}
@@ -1068,7 +1112,7 @@ jobs:
         run: |
           node --input-type=module -e '
             import crypto from "node:crypto";
-            import { existsSync, readFileSync, statSync } from "node:fs";
+            import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
             import { expectedAssets } from "./scripts/release/assemble.mjs";
             const fail = (m) => { console.error("::error::" + m); process.exit(1); };
             const v = process.env.VERSION;
@@ -1085,5 +1129,16 @@ jobs:
             const ok = crypto.verify(null, readFileSync("release/manifest.json"), crypto.createPublicKey(pem),
               Buffer.from(readFileSync("release/manifest.json.sig", "utf8").trim(), "base64"));
             if (!ok) fail("la firma de manifest.json no verifica");
-            console.log("ensayo ok: " + lineas + " archivos en SHA256SUMS y firma verificada");
+            // SBOM: uno por archivo, JSON SPDX válido y con `fastify` (va dentro de todos: control positivo).
+            const todos = [...e.deb, ...e.portables, ...e.windows, ...readdirSync("release").filter((f) => e.arch.test(f))];
+            if (todos.length !== n) fail("se esperaban " + n + " archivos y hay " + todos.length);
+            for (const a of todos) {
+              const f = "release/sbom/" + a + ".spdx.json";
+              if (!existsSync(f)) fail("falta " + f);
+              let doc;
+              try { doc = JSON.parse(readFileSync(f, "utf8")); } catch { fail(f + " no es JSON"); }
+              if (!doc.spdxVersion) fail(f + " no tiene spdxVersion");
+              if (!(doc.packages ?? []).some((p) => p.name === "fastify")) fail(f + " no lista fastify");
+            }
+            console.log("ensayo ok: " + lineas + " archivos en SHA256SUMS, " + todos.length + " SBOM y firma verificada");
           '

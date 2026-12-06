@@ -224,6 +224,19 @@ describe('CLI notes.mjs', () => {
     expect(r.stdout).not.toMatch(/\bUS-\d+/);
   });
 
+  it('con la carpeta sbom/ no pinta una fila del directorio y lista cada SBOM con su descripción', () => {
+    mkdirSync(join(repo, 'release', 'sbom'));
+    writeFileSync(join(repo, 'release', 'sbom', 'krakenos_0.2.0_amd64.deb.spdx.json'), '');
+    commit('feat: antiguo');
+    git('tag', 'v0.1.0');
+    commit('feat: nuevo');
+    git('tag', 'v0.2.0');
+    const r = cli('v0.2.0');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain('| `sbom` |');
+    expect(r.stdout).toContain('| `krakenos_0.2.0_amd64.deb.spdx.json` | SBOM (SPDX)');
+  });
+
   it.each(['feat: ver docs/internal/retomar.md', 'feat: algo con US\u2011x12 y docs/internal/x'])(
     'la red de seguridad: %j que la limpieza no trata hace salir con 1 y nombra el commit',
     (subject) => {
