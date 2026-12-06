@@ -39,7 +39,9 @@ interface Cfg {
   /** Se ejecuta justo cuando «corre» el instalador nuevo (p. ej. poda `instaladores\`). */
   alInstalar?: () => void;
   /** Procesos `krakenos-window.exe` vivos (ruta del ejecutable y dueño). */
-  ventanas?: { path: string; user: string }[];
+  ventanas?: { path: string; user: string; pid?: number; raw?: string }[];
+  /** `taskkill /PID` de una ventana: 'falla' (código 1), 'timeout' o 'lanza'. */
+  killFalla?: 'falla' | 'timeout' | 'lanza';
   /** Qué llamada de PowerShell de las ventanas falla (código 1) o se cuelga (timeout). */
   psFalla?: 'anotar' | 'relanzar' | 'ambas';
   psTimeout?: 'anotar' | 'relanzar' | 'ambas';
@@ -190,6 +192,7 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
     },
     statfs: async () => ({ bavail: cfg.libre, bsize: 1 }),
   };
+  const cerradas = new Set<number>();
   const run = vi.fn(
     async (
       cmd: string,
@@ -214,7 +217,11 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
         if (tipo === 'anotar')
           return {
             code: 0,
-            stdout: (cfg.ventanas ?? []).map((v) => `KRVENTANA|${v.path}|${v.user}\r\n`).join(''),
+            stdout: (cfg.ventanas ?? [])
+              .map((v, i) => ({ ...v, pid: v.pid ?? 1000 + i }))
+              .filter((v) => !cerradas.has(v.pid))
+              .map((v) => `KRVENTANA|${v.raw ?? v.pid}|${v.path}|${v.user}\r\n`)
+              .join(''),
           };
         return { code: 0, stdout: '' };
       }
@@ -231,6 +238,14 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
           code: args.includes('--rollback') ? cfg.rollbackCode : cfg.verifyCode,
           stdout: '',
         };
+      }
+      if (/[\\/]System32[\\/]taskkill\.exe$/i.test(cmd)) {
+        ev.push(`killventana ${cmd} ${args.join(' ')} t=${opts.timeoutMs}`);
+        if (cfg.killFalla === 'lanza') throw new Error('spawn EACCES');
+        if (cfg.killFalla === 'timeout') return { code: null, stdout: '', timedOut: true };
+        if (cfg.killFalla === 'falla') return { code: 1, stdout: 'ERROR: acceso denegado' };
+        cerradas.add(Number(args[1]));
+        return { code: 0, stdout: '' };
       }
       if (nom === 'taskkill.exe') {
         ev.push(`taskkill ${args.join(' ')}`);
@@ -869,10 +884,78 @@ describe('la ventana de escritorio se vuelve a abrir tras instalar', () => {
     }
     expect(new Set(r.map((x) => x.env.KR_TASK)).size).toBe(2);
     const an = m.ps.filter((p) => p.tipo === 'anotar');
-    expect(an).toHaveLength(1);
-    expect(an[0]!.tras).toBe(0); // antes del instalador
+    expect(an).toHaveLength(2); // anota + comprueba que se cerraron;
+    expect(an.every((x) => x.tras === 0)).toBe(true); // antes del instalador
     expect(an[0]!.timeoutMs).toBeGreaterThan(0);
     expect(m.estado().result).toMatchObject({ ok: true, rolledBack: false });
+  });
+
+  describe('cierra las ventanas antes del instalador (como SYSTEM no puede el instalador)', () => {
+    const KILL = 'C:\\Windows\\System32\\taskkill.exe';
+    const kills = (m: ReturnType<typeof montar>) => m.ev.filter((e) => e.startsWith('killventana'));
+    it('2 ventanas propias y 1 ajena: taskkill de las 2 por pid, antes del instalador, nunca de la ajena', async () => {
+      const m = montar({
+        ventanas: [
+          { ...ANA, pid: 11 },
+          { path: 'C:\\Users\\mal\\krakenos-window.exe', user: 'CASA\\mal', pid: 99 },
+          { ...LUIS, pid: 22 },
+        ],
+      });
+      await actualizar(m.ctx);
+      const k = kills(m);
+      expect(k).toEqual([
+        `killventana ${KILL} /PID 11 /F t=30000`,
+        `killventana ${KILL} /PID 22 /F t=30000`,
+      ]);
+      expect(k.join()).not.toContain('99');
+      expect(k.join()).not.toContain('/T');
+      const primera = m.ev.findIndex((e) => e.startsWith('killventana'));
+      expect(primera).toBeGreaterThanOrEqual(0);
+      expect(primera).toBeLessThan(m.ev.findIndex((e) => e.startsWith('instalar')));
+      expect(m.logs.join('\n')).toContain('cerradas 2 ventanas antes del instalador');
+      expect(relanzadas(m)).toHaveLength(2); // y se siguen relanzando
+    });
+    it.each(['falla', 'timeout', 'lanza'] as const)(
+      'taskkill que %s: la actualización sigue y el resultado es el mismo',
+      async (killFalla) => {
+        for (const over of [{}, { instalador: { code: 2 } }] as Partial<Cfg>[]) {
+          const limpio = montar({ ...over });
+          await actualizar(limpio.ctx);
+          const m = montar({ ...over, ventanas: [ANA, LUIS], killFalla });
+          await expect(actualizar(m.ctx)).resolves.toBeUndefined();
+          expect(m.estado()).toEqual(limpio.estado());
+          expect(instalaciones(m.ev)).toEqual(instalaciones(limpio.ev));
+          expect(m.logs.join('\n')).toContain('cerradas 0 ventanas antes del instalador');
+          expect(m.logs.join('\n')).toContain('fallaron los pid');
+        }
+      },
+    );
+    it.each(['abc', '0', '-5', '12;calc', ''])(
+      'pid %j en la salida de PowerShell: se ignora la línea',
+      async (raw) => {
+        const m = montar({
+          ventanas: [
+            { ...ANA, raw },
+            { ...LUIS, pid: 22 },
+          ],
+        });
+        await actualizar(m.ctx);
+        expect(kills(m)).toHaveLength(1);
+        expect(kills(m)[0]).toContain('/PID 22 /F');
+        expect(relanzadas(m).map((x) => x.env.KR_USER)).toEqual(['CASA\\luis']);
+      },
+    );
+    it('sin ventanas: no hay taskkill', async () => {
+      const m = montar();
+      await actualizar(m.ctx);
+      expect(kills(m)).toEqual([]);
+    });
+    it('la ruta de taskkill sale de ctx.systemRoot', async () => {
+      const m = montar({ ventanas: [ANA] });
+      (m.ctx as Record<string, unknown>).systemRoot = 'D:\\Win';
+      await actualizar(m.ctx);
+      expect(kills(m)[0]).toContain('killventana D:\\Win\\System32\\taskkill.exe /PID');
+    });
   });
 
   it('dos ventanas del mismo usuario: una sola tarea', async () => {
@@ -897,7 +980,7 @@ describe('la ventana de escritorio se vuelve a abrir tras instalar', () => {
     const m = montar({ instalador: { code: 2 }, ventanas: [ANA, LUIS] });
     await actualizar(m.ctx);
     expect(instalaciones(m.ev)).toHaveLength(2);
-    expect(m.ps.filter((p) => p.tipo === 'anotar')).toHaveLength(1); // se reutiliza la lista
+    expect(m.ps.filter((p) => p.tipo === 'anotar')).toHaveLength(3); // actualizar (anota + comprueba) y revertir (anota: ya no queda ninguna)
     const r = relanzadas(m);
     expect(r.map((x) => x.env.KR_USER).sort()).toEqual(['CASA\\ana', 'CASA\\luis']);
     expect(r.every((x) => x.tras === 2)).toBe(true);

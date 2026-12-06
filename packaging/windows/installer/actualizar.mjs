@@ -102,7 +102,8 @@ const fase = (ctx, estado, phase) => {
  * `Abort` de NSIS sale con 2 sin más rastro, y el estado solo guarda «el instalador salió con 2».
  */
 async function correrInstalador(ctx, exe) {
-  await anotarVentanas(ctx).catch(() => {});
+  const abiertas = await anotarVentanas(ctx).catch(() => []);
+  await cerrarVentanas(ctx, abiertas).catch(() => {});
   const t0 = ctx.now().getTime();
   const r = await ctx.run(exe, ['/S'], { cwd: ctx.adminDir, timeoutMs: INSTALADOR_MAX_MS });
   ventanas(ctx).instalo = true;
@@ -136,7 +137,7 @@ const PS_ANOTAR =
   `$ErrorActionPreference='Stop'; ` +
   `Get-CimInstance Win32_Process -Filter "Name='${EXE_VENTANA}'" | ForEach-Object { ` +
   `$o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; ` +
-  `if ($_.ExecutablePath -and $o.User) { 'KRVENTANA|' + $_.ExecutablePath + '|' + $o.Domain + '\\' + $o.User } }`;
+  `if ($_.ExecutablePath -and $o.User) { 'KRVENTANA|' + $_.ProcessId + '|' + $_.ExecutablePath + '|' + $o.Domain + '\\' + $o.User } }`;
 const PS_RELANZAR =
   `$ErrorActionPreference='Stop'; ` +
   `$a = New-ScheduledTaskAction -Execute $env:KR_EXE; ` +
@@ -170,31 +171,78 @@ async function powershell(ctx, guion, env) {
   }
 }
 
-/** Dueños de los `krakenos-window.exe` de ESTA instalación. Se anotan una sola vez (revertir reutiliza la lista). */
-async function anotarVentanas(ctx) {
-  const v = ventanas(ctx);
-  if (v.duenos) return;
-  v.duenos = [];
+const PID_VALIDO = /^[1-9][0-9]{0,9}$/;
+
+/** `krakenos-window.exe` vivos de ESTA instalación: `{ pid, dueno }`. `null` si PowerShell falla. Nunca lanza. */
+async function listarVentanas(ctx) {
   const salida = await powershell(ctx, PS_ANOTAR, {});
-  if (salida === null) return;
+  if (salida === null) return null;
   const propio = normaRuta(join(ctx.installDir, EXE_VENTANA));
-  const vistos = new Set();
+  const lista = [];
   for (const linea of salida.split(/\r?\n/)) {
     if (!linea.startsWith('KRVENTANA|')) continue;
-    const resto = linea.slice('KRVENTANA|'.length);
-    const corte = resto.indexOf('|');
-    const ruta = resto.slice(0, corte);
-    const dueno = resto.slice(corte + 1);
-    if (corte < 0 || normaRuta(ruta) !== propio) continue;
+    const partes = linea.slice('KRVENTANA|'.length).split('|');
+    if (partes.length < 3) continue;
+    const [pid, ruta] = partes;
+    const dueno = partes.slice(2).join('|');
+    if (!PID_VALIDO.test(pid)) {
+      ctx.log('ventana de escritorio: pid con forma inválida, se ignora');
+      continue;
+    }
+    if (normaRuta(ruta) !== propio) continue;
     if (!DUENO.test(dueno)) {
       ctx.log('ventana de escritorio: dueño con forma inválida, se ignora');
       continue;
     }
-    if (!vistos.has(dueno.toLowerCase())) {
-      vistos.add(dueno.toLowerCase());
-      v.duenos.push(dueno);
+    lista.push({ pid: Number(pid), dueno });
+  }
+  return lista;
+}
+
+/**
+ * Anota los dueños (para relanzar; se acumulan entre llamadas) y devuelve las ventanas vivas de ESTA llamada
+ * (para cerrarlas antes del instalador).
+ */
+async function anotarVentanas(ctx) {
+  const v = ventanas(ctx);
+  v.duenos ??= [];
+  const lista = (await listarVentanas(ctx)) ?? [];
+  for (const { dueno } of lista) {
+    if (!v.duenos.some((d) => d.toLowerCase() === dueno.toLowerCase())) v.duenos.push(dueno);
+  }
+  return lista;
+}
+
+/**
+ * Como SYSTEM el instalador NSIS no puede cerrar una ventana de la sesión de un usuario y aborta (exit 2):
+ * se cierran aquí, por PID y con ruta absoluta. Todo fallo es solo `ctx.log`.
+ */
+async function cerrarVentanas(ctx, abiertas) {
+  if (!abiertas.length) return;
+  const exe = `${ctx.systemRoot ?? 'C:\\Windows'}\\System32\\taskkill.exe`;
+  const pids = [...new Set(abiertas.map((w) => w.pid))];
+  const fallidas = [];
+  for (const pid of pids) {
+    try {
+      const r = await ctx.run(exe, ['/PID', String(pid), '/F'], { timeoutMs: VENTANAS_MS });
+      if (r.timedOut || r.code !== 0) fallidas.push(pid);
+    } catch {
+      fallidas.push(pid);
     }
   }
+  let vivas = pids;
+  for (let i = 0; i < 2 && vivas.length; i++) {
+    await ctx.sleep(1000);
+    const ahora = await listarVentanas(ctx);
+    if (ahora === null) break;
+    const actuales = new Set(ahora.map((w) => w.pid));
+    vivas = pids.filter((p) => actuales.has(p));
+  }
+  ctx.log(
+    `ventanas de escritorio: cerradas ${pids.length - fallidas.length} ventanas antes del instalador` +
+      (fallidas.length ? ` (fallaron los pid ${fallidas.join(', ')})` : '') +
+      (vivas.length ? `; siguen vivas: ${vivas.join(', ')}` : ''),
+  );
 }
 
 /**
