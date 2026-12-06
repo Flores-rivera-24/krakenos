@@ -995,6 +995,7 @@ function Test-SondaComoServicio {
   $contar = { if (Test-Path $log) { ([regex]::Matches((Get-Content $log -Raw), 'sin petición')).Count } else { 0 } }
   $antes = & $contar
   $original = [IO.File]::ReadAllBytes($xml)
+  $hashOriginal = (Get-FileHash -LiteralPath $xml -Algorithm SHA256).Hash
   Stop-Service KrakenOS
   try {
     $txt = [Text.Encoding]::UTF8.GetString($original)
@@ -1013,7 +1014,7 @@ function Test-SondaComoServicio {
   AssertU $visto 'el servicio, con su cuenta virtual, arrancó \KrakenOS\Actualizar (aparece «sin petición» en logs\actualizar.log)'
   AssertU ((Get-Service KrakenOS).Status -eq 'Running') 'repuesto el XML, el servicio KrakenOS está Running'
   AssertU (Wait-Health (Get-PuertoDatos) 120) 'repuesto el XML, /health/ready da 200'
-  AssertU (([IO.File]::ReadAllBytes($xml)).Length -eq $original.Length) 'el XML del servicio quedó como estaba'
+  AssertU ((Get-FileHash -LiteralPath $xml -Algorithm SHA256).Hash -eq $hashOriginal) 'el XML del servicio quedó como estaba (mismo SHA-256)'
 }
 
 function Phase-UpdateViaTask {
@@ -1120,9 +1121,12 @@ function Phase-UpdateViaTask {
   & cmd.exe /c rmdir "$upd" | Out-Null
   New-Item -ItemType Junction -Path $upd -Target $otra | Out-Null
   AssertU ((Get-Item $upd).LinkType -eq 'Junction') 'precondición: data\updates es una junction'
+  $ficherosAntes = @(Get-ChildItem -LiteralPath $otra -Force -Recurse | ForEach-Object { '{0}:{1}' -f $_.FullName, $_.Length } | Sort-Object)
+  AssertU ($ficherosAntes.Count -ge 4) "precondición: la carpeta ajena lleva la petición ($($ficherosAntes.Count) ficheros)"
   $e = Invoke-Actualizar 180 'negativo: data\updates como junction'
   Assert-Rechazo $e 'INSTALL_REFUSED' 'data\updates como junction (SYSTEM no sigue enlaces)'
-  AssertU (-not (Test-Path (Join-Path $otra 'installed.marker'))) 'la carpeta de destino de la junction sigue intacta'
+  $ficherosDespues = @(Get-ChildItem -LiteralPath $otra -Force -Recurse | ForEach-Object { '{0}:{1}' -f $_.FullName, $_.Length } | Sort-Object)
+  AssertU (($ficherosAntes -join '|') -ceq ($ficherosDespues -join '|')) 'la carpeta de destino de la junction quedó intacta (mismos ficheros y tamaños)'
   & cmd.exe /c rmdir "$upd" | Out-Null
   New-Item -ItemType Directory -Force $upd | Out-Null
   Remove-Item $otra -Recurse -Force -ErrorAction SilentlyContinue
