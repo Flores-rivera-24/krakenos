@@ -493,13 +493,14 @@ describe('safeFetch: credenciales entre orígenes y tope de tiempo', () => {
     expect(enA[1]?.headers.authorization).toBe('Basic x');
   });
 
-  // Prueba que la petición SE CORTA (sin corte colgaría para siempre), no que tarde poco: medido 4485 ms bajo carga el 2026-12-04.
+  // Prueba que la señal del llamador corta la petición (sin ella colgaría hasta el tope de safeFetch, 10 s), no que tarde poco:
+  // 4485 ms medidos bajo carga el 2026-12-04; 8 s queda por debajo del tope propio para no confundir los dos cortes.
   it('corta una petición que no responde (signal propio de 200 ms)', async () => {
     const t0 = Date.now();
     await expect(
       safeFetch(urlColgado, { signal: AbortSignal.timeout(200) }, LENIENT),
     ).rejects.toThrow();
-    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(Date.now() - t0).toBeLessThan(8_000);
   }, 20_000);
 
   it('sin signal usa SAFE_FETCH_TIMEOUT_MS y aborta al llegar al tope', async () => {
