@@ -497,7 +497,7 @@ export function crearRun(adminDir) {
       try {
         p = spawn(cmd, args, {
           cwd,
-          env: { ...entornoSeguro(process.env), ...env },
+          env: entornoSeguro({ ...process.env, ...env }),
           windowsHide: true,
         });
       } catch (e) {

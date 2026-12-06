@@ -1032,4 +1032,13 @@ describe('crearRun: env', () => {
     );
     expect(r.stdout).toBe(`${raro}|-`);
   });
+  it('el filtro NODE_* también alcanza al env del llamador', async () => {
+    const run = crearRun(process.cwd());
+    const r = await run(
+      process.execPath,
+      ['-e', 'process.stdout.write(`${process.env.KR_USER}|${process.env.NODE_OPTIONS ?? "-"}`)'],
+      { env: { NODE_OPTIONS: '--max-old-space-size=1', KR_USER: 'a' }, timeoutMs: 20_000 },
+    );
+    expect(r.stdout).toBe('a|-');
+  });
 });
