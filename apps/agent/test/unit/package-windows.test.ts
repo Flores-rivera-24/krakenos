@@ -139,6 +139,7 @@ describe('cierre del instalador: tamaño, licencias y orden del smoke', () => {
       'Phase-Uninstall',
       'Phase-Upgrade',
       'Phase-FinalUninstall',
+      'Phase-UpdateViaTask',
     ]);
     expect(src).toContain('Restart-Service KrakenOS');
   });
