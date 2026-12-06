@@ -8,7 +8,8 @@
  * Sin versión anterior sale con 1 (nunca «todo el historial»).
  */
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Cualquier guion (ASCII o tipográfico) cuenta: `US‑12` con guion no rompible también es un id interno.
@@ -64,6 +65,7 @@ const FILAS = [
     /-x64\.exe$/,
     'Instalador de Windows (64 bits): instala el servicio y la ventana de escritorio; sin firmar, ver la guía de Windows',
   ],
+  [/\.spdx\.json$/, 'SBOM (SPDX) del archivo del mismo nombre'],
   [/^SHA256SUMS$/, 'Sumas de verificación'],
   [/^manifest\.json$/, 'Manifiesto que lee el actualizador'],
   [/^manifest\.json\.sig$/, 'Firma del manifiesto'],
@@ -145,7 +147,13 @@ function main([ref, version, carpeta]) {
       const [subject = '', body = ''] = r.split('\x1f');
       return { subject, body };
     });
-  const assets = readdirSync(carpeta).sort();
+  // Solo archivos: `sbom/` es una carpeta, y sus .spdx.json se suben a la release junto a los demás.
+  const archivos = (dir) =>
+    readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isFile())
+      .map((d) => d.name);
+  const sbom = join(carpeta, 'sbom');
+  const assets = [...archivos(carpeta), ...(existsSync(sbom) ? archivos(sbom) : [])].sort();
   const notas = buildNotes({ version, commits, assets, repo: process.env.GITHUB_REPOSITORY });
   // Red de seguridad: la limpieza de parseCommit puede fallar con un formato raro; esto no deja publicar.
   if (FUGA.test(notas)) {
