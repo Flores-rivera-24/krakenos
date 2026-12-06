@@ -5,7 +5,8 @@
 > en un servidor ARM64 de la integración continua, que no es una Pi.
 
 En una Raspberry Pi se instala el mismo paquete `.deb` de `arm64` que en cualquier otro servidor
-Debian o Ubuntu. Esta guía solo reúne los pasos; lo compartido (dónde vive cada cosa, HTTPS, el
+Ubuntu. El `.deb` está probado en Ubuntu; en Debian debería funcionar, pero aún no se ha probado.
+Esta guía solo reúne los pasos; lo compartido (dónde vive cada cosa, HTTPS, el
 helper, actualizar y quitar) está en [Instalar con el paquete `.deb` o el de Arch](install-linux-package.md)
 y no se repite aquí.
 
