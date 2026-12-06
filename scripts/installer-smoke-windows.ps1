@@ -850,8 +850,9 @@ function Show-UpdateDiag {
   Show-InstallErrorLog
   Show-RastrosDelInstalador
   # Un instalador que sale con error: se repite como SYSTEM, con y sin la ventana, para separar causas.
+  # Solo si el instalador salió con error en una corrida que NO era la esperada (la 0.0.3 rota y los negativos se esperan).
   $paso = @($e.result.steps) | Where-Object { $_.detail -match 'instalador (anterior )?sali' } | Select-Object -First 1
-  if ($paso) { Show-DiagInstaladorSystem }
+  if ($paso -and $e.startedAt -ne $script:RunEsperado) { Show-DiagInstaladorSystem }
 }
 
 # Dónde pudo dejar rastro la corrida como SYSTEM. NSIS no escribe log en una release: es lo que haya, reciente y con pinta de instalador.
@@ -1042,6 +1043,20 @@ function Set-Peticion([string]$Rel, [string]$Previa, [string]$ExeOrigen = '') {
   return $copia
 }
 
+# Espera a que `Actualizar` deje de correr: tras escribir `done`, la corrida anterior hace su cola (relanzar ventanas, limpiar,
+# soltar el lock). Si `schtasks /Run` llega antes, responde «ya está en ejecución» y la tarea no arranca.
+function Wait-TareaLibre {
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  $fin = (Get-Date).AddSeconds(180)
+  while ($true) {
+    $estado = (Get-ScheduledTask -TaskPath '\KrakenOS\' -TaskName 'Actualizar' -ErrorAction SilentlyContinue).State
+    if ($estado -ne 'Running' -or (Get-Date) -ge $fin) { break }
+    Start-Sleep -Seconds 2
+  }
+  Write-Host ("tarea Actualizar libre tras {0:N0} s (estado: {1})" -f $t.Elapsed.TotalSeconds, $estado)
+  AssertU ($estado -ne 'Running') 'la tarea Actualizar sigue en ejecución 180 s después de terminar la actualización anterior'
+}
+
 function Start-Tarea([string]$Nombre) {
   $o = & schtasks.exe /Run /TN "\KrakenOS\$Nombre" 2>&1 | Out-String
   AssertU ($LASTEXITCODE -eq 0) "schtasks /Run /TN \KrakenOS\$Nombre (como administrador) sale con 0: $($o.Trim())"
@@ -1049,6 +1064,7 @@ function Start-Tarea([string]$Nombre) {
 
 # Lanza `Actualizar` y espera el estado `done` NUEVO (otro `startedAt` que el de antes).
 function Invoke-Actualizar([int]$Segundos, [string]$Que) {
+  Wait-TareaLibre
   $antes = (Get-EstadoUpd).startedAt
   $t = Measure-Command {
     Start-Tarea 'Actualizar'
@@ -1060,6 +1076,7 @@ function Invoke-Actualizar([int]$Segundos, [string]$Que) {
 }
 
 function Assert-Rechazo($E, [string]$Codigo, [string]$Que) {
+  $script:RunEsperado = $E.startedAt
   AssertU ($E.result.ok -eq $false) "${Que}: el resultado es ok:false"
   AssertU (@($E.result.steps | Where-Object { $_.code -eq $Codigo }).Count -ge 1) "${Que}: el código es $Codigo (pasos: $(($E.result.steps | ConvertTo-Json -Compress -Depth 4)))"
   Assert-Estable '0.0.2' $Que
@@ -1258,6 +1275,7 @@ function Phase-UpdateViaTask {
   # 6. La 0.0.3 no arranca: vuelta atrás, con la base de la copia.
   $marcaCopia = Set-Peticion '0.0.3' '0.0.2'
   $e = Invoke-Actualizar 600 'actualizar a la 0.0.3 rota'
+  $script:RunEsperado = $e.startedAt
   AssertU ($e.result.rolledBack -eq $true) "la 0.0.3 rota se revierte (rolledBack:true; resultado: $($e.result | ConvertTo-Json -Compress -Depth 5))"
   AssertU ($e.result.ok -eq $false) 'la actualización a la 0.0.3 rota no es ok'
   Assert-Estable '0.0.2' 'tras revertir la 0.0.3 rota'
@@ -1267,9 +1285,10 @@ function Phase-UpdateViaTask {
 
   # 7. Un corte a mitad de la instalación: se mata el node de la tarea y el instalador, y `Recuperar` lo deja como estaba.
   $marcaCopia = Set-Peticion '0.0.3' '0.0.2'
+  Wait-TareaLibre
   $antes = (Get-EstadoUpd).startedAt
   Start-Tarea 'Actualizar'
-  $inst = Wait-EstadoUpd { param($e) $e.startedAt -ne $antes -and $e.phase -eq 'installing' } 300
+  $inst =Wait-EstadoUpd { param($e) $e.startedAt -ne $antes -and $e.phase -eq 'installing' } 300
   AssertU ($null -ne $inst) 'la tarea llegó a la fase installing'
   $bin = Join-Path $admin 'bin'
   $trabajo = Join-Path $admin 'actualizacion'
@@ -1280,8 +1299,9 @@ function Phase-UpdateViaTask {
   Start-Sleep -Seconds 3
   AssertU (@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -like "$bin\node-*.exe" }).Count -eq 0) 'el corte mató el node de la tarea'
   AssertU ((Get-EstadoUpd).phase -eq 'installing') 'tras el corte el estado quedó en installing (a medias)'
+  Wait-TareaLibre
   Start-Tarea 'Recuperar'
-  $e = Wait-EstadoUpd { param($e) $e.startedAt -eq $inst.startedAt -and $e.phase -eq 'done' } 600
+  $e =Wait-EstadoUpd { param($e) $e.startedAt -eq $inst.startedAt -and $e.phase -eq 'done' } 600
   AssertU ($null -ne $e) 'Recuperar llevó el estado interrumpido a done en 600 s'
   AssertU ($e.result.rolledBack -eq $true) "Recuperar revirtió la actualización cortada (resultado: $($e.result | ConvertTo-Json -Compress -Depth 5))"
   Assert-Estable '0.0.2' 'tras recuperar el corte'

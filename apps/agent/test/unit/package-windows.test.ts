@@ -174,6 +174,21 @@ describe('el diagnóstico de una actualización por la tarea que falla', () => {
     expect(f).toContain('CON la ventana abierta');
     expect(f).toContain('CONCLUSIÓN');
   });
+
+  it('el experimento de SYSTEM no corre en la corrida que se esperaba fallar (la 0.0.3 rota)', () => {
+    expect(diag).toContain('$script:RunEsperado');
+    expect(smoke).toContain('$script:RunEsperado = $e.startedAt');
+  });
+
+  it('espera a que Actualizar esté libre justo antes de cada Start-Tarea (ni la corrida anterior ni su cola)', () => {
+    const lineas = smoke.split('\n');
+    const llamadas = lineas.flatMap((l, i) => (/^\s*Start-Tarea '/.test(l) ? [i] : []));
+    expect(llamadas.length).toBeGreaterThanOrEqual(3);
+    for (const i of llamadas)
+      expect(lineas.slice(Math.max(0, i - 3), i).join('\n'), `línea ${i + 1}`).toContain(
+        'Wait-TareaLibre',
+      );
+  });
 });
 
 describe('exigirAvisoRust', () => {
