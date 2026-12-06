@@ -974,7 +974,9 @@ $r | Set-Content -LiteralPath '__SALIDA__\resultado.txt'
     AssertU (Test-Path $res) 'el proceso del usuario sin privilegios llegó a ejecutarse y dejó su resultado'
     $lineas = @(Get-Content $res)
     $lineas | ForEach-Object { Write-Host "  $_" }
-    $denegado = '(?i)denied|denegad|0x80070005'
+    # Windows contesta «no existe» a quien no puede leer la tarea: solo cuenta como denegado si existe de verdad.
+    AssertU ($null -ne (Get-ScheduledTask -TaskPath '\KrakenOS\' -TaskName 'Actualizar' -ErrorAction SilentlyContinue)) 'la tarea Actualizar existe (para un administrador) durante la sonda de permisos'
+    $denegado = '(?i)denied|denegad|0x80070005|does not exist|no existe'
     $run = $lineas | Where-Object { $_ -like 'RUN:*' }
     $chg = $lineas | Where-Object { $_ -like 'CHANGE:*' }
     AssertU ($run -notmatch '^RUN:0:' -and $run -match $denegado) "un usuario sin privilegios NO puede ejecutar \KrakenOS\Actualizar (schtasks /Run: acceso denegado): $run"
