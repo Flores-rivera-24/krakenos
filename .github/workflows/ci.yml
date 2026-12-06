@@ -585,6 +585,24 @@ jobs:
           grep -q "WinSW no verifica" "$RUNNER_TEMP/negativo-winsw.log" || { echo "::error::falló, pero no por la suma"; exit 1; }
           echo "OK: la suma rechazó el WinSW alterado"
 
+      # El instalador de la release lleva la pública REAL en su verificador. Se comprueba abriéndolo (7z lee NSIS): un
+      # `grep` sobre el .exe comprimido nunca la vería y no probaría nada. Falla cerrado: si no extrae exactamente un
+      # `verify-update.js`, o la clave no está, el paso se pone rojo.
+      - name: El instalador de la release lleva la clave real (y la suma queda anotada)
+        run: |
+          exe="$(ls out/KrakenOS-Setup-*-x64.exe)"
+          test "$(echo "$exe" | wc -l)" -eq 1
+          real="$(grep -A1 'BEGIN PUBLIC KEY' apps/agent/src/system/update-signing-key.ts | sed -n 2p)"
+          test -n "$real"
+          rm -rf "$RUNNER_TEMP/release-extraida" && mkdir -p "$RUNNER_TEMP/release-extraida"
+          7z x -y -r "-o$RUNNER_TEMP/release-extraida" "$exe" verify-update.js > "$RUNNER_TEMP/7z-release.log" || { tail -n 20 "$RUNNER_TEMP/7z-release.log"; echo "::error::7z no pudo abrir el instalador de la release"; exit 1; }
+          n="$(find "$RUNNER_TEMP/release-extraida" -name verify-update.js | wc -l)"
+          test "$n" -eq 1 || { echo "::error::se esperaba un verify-update.js en el instalador de la release y hay $n"; exit 1; }
+          js="$(find "$RUNNER_TEMP/release-extraida" -name verify-update.js)"
+          grep -qF "$real" "$js" || { echo "::error::el verify-update.js del instalador de la release no lleva la clave pública real"; exit 1; }
+          echo "OK: el instalador de la release lleva la clave pública real"
+          sha256sum "$exe" > "$RUNNER_TEMP/release-exe.sha256"
+
       # Instaladores de PRUEBA para la actualización por la tarea de SYSTEM: 0.0.1, 0.0.2 y una 0.0.3 que no arranca,
       # con un par ed25519 efímero cuya pública sustituye a la embebida en el verificador. Va DESPUÉS de construir el
       # instalador de la release y en otra carpeta (`$RUNNER_TEMP/fixtures`): el artefacto que se sube (`out/`) nunca
@@ -593,15 +611,17 @@ jobs:
         run: |
           dir="$(ls -d out/krakenos-*-win-x64 | head -n 1)"
           node scripts/package/windows-update-fixtures.mjs "$dir" "$RUNNER_TEMP/fixtures"
-          # La clave de prueba no puede estar en el instalador que se sube ni en el paquete de la release.
+          # El instalador de la release no se tocó (misma suma), y el único del que se sube sigue siendo ese.
+          test "$(ls out/KrakenOS-Setup-*-x64.exe | wc -l)" -eq 1
+          sha256sum -c "$RUNNER_TEMP/release-exe.sha256" || { echo "::error::el instalador de la release cambió al construir los de prueba"; exit 1; }
+          # Y su verificador no lleva la clave de prueba (la extraída antes, del mismo .exe).
           pub="$(sed -n '2p' "$RUNNER_TEMP/fixtures/update-test-public.pem")"
           test -n "$pub"
-          test "$(ls out/KrakenOS-Setup-*-x64.exe | wc -l)" -eq 1
-          if grep -rqF "$pub" out/KrakenOS-Setup-*-x64.exe; then
-            echo "::error::la clave pública de prueba aparece en el instalador que se sube"
+          if grep -qF "$pub" "$(find "$RUNNER_TEMP/release-extraida" -name verify-update.js)"; then
+            echo "::error::la clave pública de prueba aparece en el verify-update.js del instalador que se sube"
             exit 1
           fi
-          echo "OK: la clave de prueba no está en out/KrakenOS-Setup-*-x64.exe"
+          echo "OK: el instalador que se sube no cambió y no lleva la clave de prueba"
 
       - name: Probar el instalador (en silencio)
         shell: pwsh
