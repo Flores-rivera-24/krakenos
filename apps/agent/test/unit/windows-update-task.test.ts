@@ -2,7 +2,7 @@ import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
-import { actualizar, carpetaReal, copiarSinEnlaces, escribirEstado, leerPuerto, leerVersionInstalada, recuperar, recuperarTarea } from '../../../../packaging/windows/installer/actualizar.mjs';
+import { actualizar, carpetaReal, crearRun, copiarSinEnlaces, escribirEstado, leerPuerto, leerVersionInstalada, recuperar, recuperarTarea } from '../../../../packaging/windows/installer/actualizar.mjs';
 
 /** Lo que corre como SYSTEM: `run`/`fs` falsos, sin red ni Windows; las rutas con `join`. */
 
@@ -38,6 +38,21 @@ interface Cfg {
   libre: number;
   /** Se ejecuta justo cuando «corre» el instalador nuevo (p. ej. poda `instaladores\`). */
   alInstalar?: () => void;
+  /** Procesos `krakenos-window.exe` vivos (ruta del ejecutable y dueño). */
+  ventanas?: { path: string; user: string }[];
+  /** Qué llamada de PowerShell de las ventanas falla (código 1) o se cuelga (timeout). */
+  psFalla?: 'anotar' | 'relanzar' | 'ambas';
+  psTimeout?: 'anotar' | 'relanzar' | 'ambas';
+}
+
+interface LlamadaPs {
+  tipo: 'anotar' | 'relanzar';
+  cmd: string;
+  args: string[];
+  env: Record<string, string>;
+  timeoutMs?: number;
+  /** Instaladores ejecutados cuando se hizo la llamada. */
+  tras: number;
 }
 
 function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
@@ -57,6 +72,7 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
   const cambiarIno = new Set<string>();
   const rms: string[] = [];
   const ejecutados: string[] = [];
+  const ps: LlamadaPs[] = [];
   const verifyArgs: string[][] = [];
   const hooks: { alAbrir?: (p: string) => void; trasRename?: (a: string, b: string) => void } = {};
   let ino = 1;
@@ -174,39 +190,69 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
     },
     statfs: async () => ({ bavail: cfg.libre, bsize: 1 }),
   };
-  const run = vi.fn(async (cmd: string, args: string[] = [], opts: { timeoutMs?: number } = {}) => {
-    const nom = basename(cmd);
-    if (nom === 'reg.exe')
-      return cfg.hklm
-        ? { code: 0, stdout: `    Version    REG_SZ    ${cfg.hklm}\r\n` }
-        : { code: 1, stdout: '' };
-    if (nom === 'sc.exe') return { code: 0, stdout: 'STATE : 1  STOPPED' };
-    if (cmd === NODE) {
-      ev.push(args.includes('--rollback') ? 'verify rollback' : 'verify');
-      verifyArgs.push(args);
-      if (!nodos.has(args[args.indexOf('--package') + 1]!)) return { code: 1, stdout: '' };
-      return { code: args.includes('--rollback') ? cfg.rollbackCode : cfg.verifyCode, stdout: '' };
-    }
-    if (nom === 'taskkill.exe') {
-      ev.push(`taskkill ${args.join(' ')}`);
+  const run = vi.fn(
+    async (
+      cmd: string,
+      args: string[] = [],
+      opts: { timeoutMs?: number; env?: Record<string, string> } = {},
+    ) => {
+      const nom = basename(cmd);
+      if (/powershell\.exe$/i.test(cmd)) {
+        const guion = args[args.length - 1] ?? '';
+        const tipo = guion.includes('Get-CimInstance') ? 'anotar' : 'relanzar';
+        ps.push({
+          tipo,
+          cmd,
+          args,
+          env: opts.env ?? {},
+          timeoutMs: opts.timeoutMs,
+          tras: ejecutados.length,
+        });
+        if (cfg.psTimeout === tipo || cfg.psTimeout === 'ambas')
+          return { code: null, stdout: '', timedOut: true, pid: 777 };
+        if (cfg.psFalla === tipo || cfg.psFalla === 'ambas') return { code: 1, stdout: 'boom' };
+        if (tipo === 'anotar')
+          return {
+            code: 0,
+            stdout: (cfg.ventanas ?? []).map((v) => `KRVENTANA|${v.path}|${v.user}\r\n`).join(''),
+          };
+        return { code: 0, stdout: '' };
+      }
+      if (nom === 'reg.exe')
+        return cfg.hklm
+          ? { code: 0, stdout: `    Version    REG_SZ    ${cfg.hklm}\r\n` }
+          : { code: 1, stdout: '' };
+      if (nom === 'sc.exe') return { code: 0, stdout: 'STATE : 1  STOPPED' };
+      if (cmd === NODE) {
+        ev.push(args.includes('--rollback') ? 'verify rollback' : 'verify');
+        verifyArgs.push(args);
+        if (!nodos.has(args[args.indexOf('--package') + 1]!)) return { code: 1, stdout: '' };
+        return {
+          code: args.includes('--rollback') ? cfg.rollbackCode : cfg.verifyCode,
+          stdout: '',
+        };
+      }
+      if (nom === 'taskkill.exe') {
+        ev.push(`taskkill ${args.join(' ')}`);
+        return { code: 0, stdout: '' };
+      }
+      if (nom.startsWith('KrakenOS-Setup-')) {
+        const nuevo = nom.includes(A);
+        ev.push(
+          `instalar ${nuevo ? 'nueva' : 'anterior'} ${cmd} ${args.join(' ')} t=${opts.timeoutMs}`,
+        );
+        ejecutados.push(cmd);
+        if (nuevo) cfg.alInstalar?.();
+        const r = nuevo ? cfg.instalador : cfg.anterior;
+        if ('timedOut' in r && r.timedOut)
+          return { code: null, stdout: '', timedOut: true, pid: 4242 };
+        if (r.code === 0 && r.version) cfg.hklm = r.version;
+        return { code: r.code, stdout: '' };
+      }
+      ev.push(`run ${nom}`);
       return { code: 0, stdout: '' };
-    }
-    if (nom.startsWith('KrakenOS-Setup-')) {
-      const nuevo = nom.includes(A);
-      ev.push(
-        `instalar ${nuevo ? 'nueva' : 'anterior'} ${cmd} ${args.join(' ')} t=${opts.timeoutMs}`,
-      );
-      ejecutados.push(cmd);
-      if (nuevo) cfg.alInstalar?.();
-      const r = nuevo ? cfg.instalador : cfg.anterior;
-      if ('timedOut' in r && r.timedOut)
-        return { code: null, stdout: '', timedOut: true, pid: 4242 };
-      if (r.code === 0 && r.version) cfg.hklm = r.version;
-      return { code: r.code, stdout: '' };
-    }
-    ev.push(`run ${nom}`);
-    return { code: 0, stdout: '' };
-  });
+    },
+  );
   const logs: string[] = [];
   const ctx = {
     dataDir: DATOS,
@@ -246,6 +292,7 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
     ejecutados,
     verifyArgs,
     hooks,
+    ps,
   };
 }
 
@@ -771,5 +818,227 @@ describe('ronda 1 · invariantes de seguridad atadas (I5)', () => {
     await actualizar(m.ctx);
     expect(m.nodos.get(join(PRISMA, 'dev.db'))?.data).toBe('plantado');
     expect(m.estado().result).toMatchObject({ rolledBack: false });
+  });
+});
+
+describe('la ventana de escritorio se vuelve a abrir tras instalar', () => {
+  const PS = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const VENTANA = `${INST.replaceAll('/', '\\')}\\krakenos-window.exe`;
+  const ANA = { path: VENTANA, user: 'CASA\\ana' };
+  const LUIS = { path: VENTANA.toUpperCase(), user: 'CASA\\luis' }; // Windows no distingue mayúsculas
+  const relanzadas = (m: ReturnType<typeof montar>) => m.ps.filter((p) => p.tipo === 'relanzar');
+
+  it('con 2 ventanas de 2 usuarios: una tarea por usuario, con el exe de installDir y sin argumentos', async () => {
+    const m = montar({ ventanas: [ANA, LUIS] });
+    await actualizar(m.ctx);
+    const r = relanzadas(m);
+    expect(r.map((x) => x.env.KR_USER).sort()).toEqual(['CASA\\ana', 'CASA\\luis']);
+    for (const x of r) {
+      expect(x.cmd).toBe(PS);
+      expect(x.env.KR_EXE).toBe(join(INST, 'krakenos-window.exe'));
+      expect(x.env.KR_TASK).toMatch(/^AbrirVentana-[0-9a-f]{12}$/);
+      const guion = x.args.at(-1)!;
+      expect(guion).toContain('Register-ScheduledTask');
+      expect(guion).toContain('Start-ScheduledTask');
+      expect(guion).toContain('Interactive');
+      expect(guion).toContain("'\\KrakenOS\\'"); // la carpeta que borra uninstallAll
+      expect(guion).not.toMatch(/-Argument/i);
+      expect(x.args).toEqual(expect.arrayContaining(['-NoProfile', '-NonInteractive']));
+      expect(x.timeoutMs).toBeGreaterThan(0);
+      expect(x.tras).toBe(1); // después del instalador, no antes
+    }
+    expect(new Set(r.map((x) => x.env.KR_TASK)).size).toBe(2);
+    const an = m.ps.filter((p) => p.tipo === 'anotar');
+    expect(an).toHaveLength(1);
+    expect(an[0]!.tras).toBe(0); // antes del instalador
+    expect(an[0]!.timeoutMs).toBeGreaterThan(0);
+    expect(m.estado().result).toMatchObject({ ok: true, rolledBack: false });
+  });
+
+  it('dos ventanas del mismo usuario: una sola tarea', async () => {
+    const m = montar({ ventanas: [ANA, { ...ANA, user: 'casa\\ANA' }] });
+    await actualizar(m.ctx);
+    expect(relanzadas(m)).toHaveLength(1);
+  });
+
+  it('un krakenos-window.exe fuera de installDir se ignora', async () => {
+    const m = montar({
+      ventanas: [
+        { path: 'C:\\Users\\mal\\krakenos-window.exe', user: 'CASA\\mal' },
+        { path: `${VENTANA}.d\\krakenos-window.exe`, user: 'CASA\\otro' },
+        ANA,
+      ],
+    });
+    await actualizar(m.ctx);
+    expect(relanzadas(m).map((x) => x.env.KR_USER)).toEqual(['CASA\\ana']);
+  });
+
+  it('revertir tras un actualizar fallido: se relanza una sola vez por usuario, tras el instalador anterior', async () => {
+    const m = montar({ instalador: { code: 2 }, ventanas: [ANA, LUIS] });
+    await actualizar(m.ctx);
+    expect(instalaciones(m.ev)).toHaveLength(2);
+    expect(m.ps.filter((p) => p.tipo === 'anotar')).toHaveLength(1); // se reutiliza la lista
+    const r = relanzadas(m);
+    expect(r.map((x) => x.env.KR_USER).sort()).toEqual(['CASA\\ana', 'CASA\\luis']);
+    expect(r.every((x) => x.tras === 2)).toBe(true);
+    expect(m.estado().result).toMatchObject({ ok: false, rolledBack: true });
+  });
+
+  it('instalador colgado: también se relanza', async () => {
+    const m = montar({ instalador: { code: null, timedOut: true }, ventanas: [ANA] });
+    await actualizar(m.ctx);
+    expect(relanzadas(m)).toHaveLength(1);
+  });
+
+  describe.each([
+    ['sale con 1', 'psFalla'],
+    ['se cuelga', 'psTimeout'],
+  ] as const)('PowerShell %s', (_n, clave) => {
+    it.each(['anotar', 'relanzar', 'ambas'] as const)(
+      'al %s: el resultado es idéntico al de sin ventanas',
+      async (donde) => {
+        for (const over of [{}, { instalador: { code: 2 } }] as Partial<Cfg>[]) {
+          const limpio = montar({ ...over });
+          await actualizar(limpio.ctx);
+          const roto = montar({ ...over, ventanas: [ANA, LUIS], [clave]: donde });
+          await expect(actualizar(roto.ctx)).resolves.toBeUndefined();
+          expect(roto.estado()).toEqual(limpio.estado());
+          expect(roto.logs.length).toBeGreaterThan(limpio.logs.length);
+          expect(instalaciones(roto.ev)).toEqual(instalaciones(limpio.ev));
+        }
+      },
+    );
+  });
+
+  it('si ctx.run lanza al anotar o al relanzar, tampoco cambia nada', async () => {
+    const limpio = montar();
+    await actualizar(limpio.ctx);
+    const m = montar({ ventanas: [ANA] });
+    const orig = m.ctx.run;
+    m.ctx.run = (async (cmd: string, ...r: unknown[]) => {
+      if (cmd === PS) throw new Error('spawn EACCES');
+      return (orig as (...a: unknown[]) => unknown)(cmd, ...r);
+    }) as typeof orig;
+    await actualizar(m.ctx);
+    expect(m.estado()).toEqual(limpio.estado());
+  });
+
+  it('INSTALL_REFUSED: sin instalador no se llama a PowerShell', async () => {
+    const m = montar({ hklm: null, ventanas: [ANA] });
+    await actualizar(m.ctx);
+    expect(m.estado().result.steps[0].code).toBe('INSTALL_REFUSED');
+    expect(m.ps).toEqual([]);
+  });
+
+  describe('recuperar', () => {
+    const sembrar = (m: ReturnType<typeof montar>, phase: string) => {
+      m.poner(join(TRABAJO, 'dev.db.pre-update'), 'base-previa');
+      m.poner(exeDe(join(TRABAJO, 'anterior'), DE), 'exe-viejo');
+      m.poner(
+        ESTADO,
+        JSON.stringify({
+          schema: 1,
+          phase,
+          startedAt: 'x',
+          fromVersion: DE,
+          targetVersion: A,
+          result: null,
+        }),
+      );
+    };
+    it.each(['verifying', 'installing'])(
+      '%s sin instalador: ninguna llamada de PowerShell',
+      async (fase) => {
+        const m = montar({ hklm: fase === 'installing' ? A : DE, ventanas: [ANA] });
+        sembrar(m, fase);
+        await recuperar(m.ctx);
+        expect(instalaciones(m.ev)).toEqual([]);
+        expect(m.ps).toEqual([]);
+      },
+    );
+    it('revierte tras un reinicio sin ventanas: no se relanza nada', async () => {
+      const m = montar({ hklm: DE, ventanas: [] });
+      sembrar(m, 'installing');
+      await recuperar(m.ctx);
+      expect(instalaciones(m.ev)).toHaveLength(1);
+      expect(relanzadas(m)).toEqual([]);
+    });
+    it('revertir que no llega a correr instalador (versión anterior inválida): no relanza', async () => {
+      const m = montar({ hklm: DE, ventanas: [ANA] });
+      m.poner(join(TRABAJO, 'dev.db.pre-update'), 'base-previa');
+      m.poner(
+        ESTADO,
+        JSON.stringify({
+          schema: 1,
+          phase: 'installing',
+          startedAt: 'x',
+          fromVersion: '../x',
+          targetVersion: A,
+          result: null,
+        }),
+      );
+      await recuperar(m.ctx);
+      expect(instalaciones(m.ev)).toEqual([]);
+      expect(relanzadas(m)).toEqual([]);
+    });
+  });
+
+  it('un nombre de usuario malicioso viaja por el entorno y no aparece crudo en el texto del script', async () => {
+    const malo = 'CASA\\o\'; Remove-Item C: -Recurse; $(calc.exe) `whoami` "x';
+    const m = montar({ ventanas: [{ path: VENTANA, user: malo }] });
+    await actualizar(m.ctx);
+    const r = relanzadas(m);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.env.KR_USER).toBe(malo);
+    for (const p of m.ps) {
+      expect(p.args.join('\n')).not.toContain('Remove-Item');
+      expect(p.args.join('\n')).not.toContain('calc.exe');
+      expect(Object.values(p.env).join('\n')).not.toContain('KRVENTANA');
+    }
+    expect(r[0]!.args.at(-1)).toContain('$env:KR_USER');
+    expect(r[0]!.env.KR_TASK).toMatch(/^AbrirVentana-[0-9a-f]{12}$/); // el nombre de la tarea no deriva del texto crudo
+  });
+
+  it.each(['sinbarra', '\\ana', 'CASA\\', `CASA\\${'x'.repeat(300)}`])(
+    'un dueño con forma inválida (%j) se descarta y se anota en el log',
+    async (user) => {
+      const m = montar({ ventanas: [{ path: VENTANA, user }, ANA] });
+      await actualizar(m.ctx);
+      expect(relanzadas(m).map((x) => x.env.KR_USER)).toEqual(['CASA\\ana']);
+    },
+  );
+
+  it('la ruta de PowerShell sale de ctx.systemRoot, nunca del PATH', async () => {
+    const m = montar({ ventanas: [ANA] });
+    (m.ctx as Record<string, unknown>).systemRoot = 'D:\\Win';
+    await actualizar(m.ctx);
+    expect(
+      m.ps.every((p) => p.cmd === 'D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'),
+    ).toBe(true);
+  });
+});
+
+describe('crearRun: env', () => {
+  it('añade las variables pedidas sin perder el entorno seguro y las pasa tal cual', async () => {
+    const run = crearRun(process.cwd());
+    const raro = "a'b;c$(x)";
+    const r = await run(
+      process.execPath,
+      ['-e', 'process.stdout.write(process.env.KR_X + "|" + (process.env.NODE_OPTIONS ?? "-"))'],
+      {
+        env: { KR_X: raro },
+        timeoutMs: 20_000,
+      },
+    );
+    expect(r.stdout).toBe(`${raro}|-`);
+  });
+  it('el filtro NODE_* también alcanza al env del llamador', async () => {
+    const run = crearRun(process.cwd());
+    const r = await run(
+      process.execPath,
+      ['-e', 'process.stdout.write(`${process.env.KR_USER}|${process.env.NODE_OPTIONS ?? "-"}`)'],
+      { env: { NODE_OPTIONS: '--max-old-space-size=1', KR_USER: 'a' }, timeoutMs: 20_000 },
+    );
+    expect(r.stdout).toBe('a|-');
   });
 });

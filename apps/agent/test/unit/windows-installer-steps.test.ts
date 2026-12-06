@@ -2092,6 +2092,18 @@ describe('uninstallAll', () => {
     expect(sueltos(lineas)).toEqual([]);
   });
 
+  it('la tarea de borrado vacía TODA la carpeta \\KrakenOS (también las de reabrir la ventana, ocultas o no) sin filtrar por nombre', async () => {
+    const m = maquina();
+    await uninstallAll(base(m));
+    const ps = m.ev.find((l) => l.includes('DeleteTask'))!;
+    expect(ps).toContain("GetFolder('\\KrakenOS')");
+    expect(ps).toContain('GetTasks(1)'); // 1 = TASK_ENUM_HIDDEN: incluye las ocultas
+    expect(ps).toMatch(
+      /foreach \(\$t in \$f\.GetTasks\(1\)\) \{ \$f\.DeleteTask\(\$t\.Name, 0\) \}/,
+    );
+    expect(ps).toContain("DeleteFolder('KrakenOS', 0)");
+  });
+
   it('el thumbprint sale de HKLM: no se lee nada de la carpeta de datos', async () => {
     const m = maquina();
     await uninstallAll(base(m));
