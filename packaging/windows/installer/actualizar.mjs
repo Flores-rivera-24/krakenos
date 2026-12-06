@@ -13,7 +13,7 @@ import { appendFileSync, constants as FS, readFileSync, realpathSync } from 'nod
 import * as fsp from 'node:fs/promises';
 import { get as httpsGet } from 'node:https';
 import { uptime } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { entornoSeguro, MARCA_HKLM, stopService, waitHealthy } from './steps.mjs';
@@ -37,6 +37,8 @@ const PART = '(?:0|[1-9]\\d{0,8})';
 const VERSION = new RegExp(`^${PART}\\.${PART}\\.${PART}$`);
 
 const recortar = (s) => String(s).slice(0, 300);
+// De una salida larga interesa el final (el último error), no el principio.
+const cola = (s) => String(s).trim().slice(-300);
 const rutaInstalador = (dir, v) => join(dir, `KrakenOS-Setup-${v}-x64.exe`);
 
 export async function leerVersionInstalada(run) {
@@ -94,15 +96,26 @@ const fase = (ctx, estado, phase) => {
   return escribirEstado(ctx.fs, rutas(ctx).estadoDir, estado);
 };
 
-/** Ejecuta un instalador con tope; si se cuelga, mata el árbol. Devuelve el código (o `null` si venció). */
+/**
+ * Ejecuta un instalador con tope; si se cuelga, mata el árbol. Devuelve el código (o `null` si venció).
+ * Anota SIEMPRE cómo terminó (código y duración) y, si falló, lo que imprimió y el entorno de la tarea: un
+ * `Abort` de NSIS sale con 2 sin más rastro, y el estado solo guarda «el instalador salió con 2».
+ */
 async function correrInstalador(ctx, exe) {
   await anotarVentanas(ctx).catch(() => {});
+  const t0 = ctx.now().getTime();
   const r = await ctx.run(exe, ['/S'], { cwd: ctx.adminDir, timeoutMs: INSTALADOR_MAX_MS });
   ventanas(ctx).instalo = true;
+  const ms = ctx.now().getTime() - t0;
   if (r.timedOut) {
     ctx.log(`el instalador no terminó en ${INSTALADOR_MAX_MS} ms: se mata el árbol`);
     await ctx.run('taskkill.exe', ['/T', '/F', '/PID', String(r.pid)]);
     return null;
+  }
+  ctx.log(`instalador ${basename(exe)} /S: salió con ${r.code} en ${ms} ms`);
+  if (r.code !== 0) {
+    ctx.log(`salida del instalador: ${cola(r.stdout ?? '') || '(vacía)'}`);
+    ctx.log(`entorno de la tarea: ${ctx.entorno?.() ?? 'sin datos'}`);
   }
   return r.code;
 }
@@ -489,6 +502,31 @@ export async function actualizar(ctx) {
   });
 }
 
+/**
+ * El log de la tarea: consola y `KrakenOS-admin\\logs\\actualizar.log`. Si el fichero no se puede escribir
+ * lo dice por stderr (con la ruta y el motivo) y sigue: tragárselo dejaba una actualización sin rastro.
+ */
+export function crearLog(
+  adminDir,
+  {
+    out = (l) => console.log(l),
+    err = (l) => console.error(l),
+    append = appendFileSync,
+    now = () => new Date(),
+  } = {},
+) {
+  const fichero = join(adminDir, 'logs', 'actualizar.log');
+  return (l) => {
+    const linea = `${now().toISOString()} ${l}`;
+    out(linea);
+    try {
+      append(fichero, `${linea}\n`);
+    } catch (e) {
+      err(`no se pudo escribir ${fichero}: ${e.code ?? ''} ${e.message}`);
+    }
+  };
+}
+
 export function crearRun(adminDir) {
   return (cmd, args, { cwd = adminDir, timeoutMs, env } = {}) =>
     new Promise((resolve) => {
@@ -546,15 +584,7 @@ if (import.meta.main) {
   }
   const adminDir = adminDirOf(programData);
   const dataDir = join(programData, 'KrakenOS');
-  const log = (l) => {
-    const linea = `${new Date().toISOString()} ${l}`;
-    console.log(linea);
-    try {
-      appendFileSync(join(adminDir, 'logs', 'actualizar.log'), `${linea}\n`);
-    } catch {
-      /* sin log */
-    }
-  };
+  const log = crearLog(adminDir);
   const ctx = {
     dataDir,
     adminDir,
@@ -568,6 +598,11 @@ if (import.meta.main) {
     now: () => new Date(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log,
+    entorno: () =>
+      ['USERNAME', 'USERDOMAIN', 'TEMP', 'TMP', 'ProgramFiles', 'ProgramW6432', 'SystemRoot']
+        .map((k) => `${k}=${process.env[k] ?? '(sin definir)'}`)
+        .concat(`cwd=${process.cwd()}`)
+        .join(' '),
     pid: process.pid,
     uptime: () => uptime(),
     pidVivo: (pid) => {

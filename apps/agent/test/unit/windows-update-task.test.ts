@@ -2,7 +2,7 @@ import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
-import { actualizar, carpetaReal, crearRun, copiarSinEnlaces, escribirEstado, leerPuerto, leerVersionInstalada, recuperar, recuperarTarea } from '../../../../packaging/windows/installer/actualizar.mjs';
+import { actualizar, carpetaReal, crearLog, crearRun, copiarSinEnlaces, escribirEstado, leerPuerto, leerVersionInstalada, recuperar, recuperarTarea } from '../../../../packaging/windows/installer/actualizar.mjs';
 
 /** Lo que corre como SYSTEM: `run`/`fs` falsos, sin red ni Windows; las rutas con `join`. */
 
@@ -32,7 +32,7 @@ interface Cfg {
   hklm: string | null;
   verifyCode: number;
   rollbackCode: number;
-  instalador: { code: number | null; version?: string; timedOut?: boolean };
+  instalador: { code: number | null; version?: string; timedOut?: boolean; stdout?: string };
   anterior: { code: number; version?: string };
   sano: (() => boolean) | boolean;
   libre: number;
@@ -247,7 +247,7 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
         if ('timedOut' in r && r.timedOut)
           return { code: null, stdout: '', timedOut: true, pid: 4242 };
         if (r.code === 0 && r.version) cfg.hklm = r.version;
-        return { code: r.code, stdout: '' };
+        return { code: r.code, stdout: ('stdout' in r && r.stdout) || '' };
       }
       ev.push(`run ${nom}`);
       return { code: 0, stdout: '' };
@@ -269,6 +269,7 @@ function montar(over: Partial<Cfg> = {}, quitar: string[] = []) {
     now: () => new Date('2026-11-25T10:00:00.000Z'),
     sleep: async () => {},
     log: (l: string) => logs.push(l),
+    entorno: () => 'usuario=SYSTEM TEMP=C:\\Windows\\TEMP',
     pid: 100,
     pidVivo: () => false,
     uptime: () => 100000,
@@ -511,6 +512,25 @@ describe('actualizar', () => {
     expect(
       e.result.steps.map((s: { step: string; status: string }) => `${s.step}:${s.status}`),
     ).toEqual(['apply:failed', 'rollback:ok']);
+  });
+
+  it('un instalador que sale con error deja en el log su código, lo que imprimió y el entorno de la tarea', async () => {
+    const m = montar({ instalador: { code: 2, stdout: 'Error writing temporary file' } });
+    await actualizar(m.ctx);
+    const nueva = exeDe(join(TRABAJO, '1.1.0'), A);
+    expect(m.logs).toContain(`instalador ${basename(nueva)} /S: salió con 2 en 0 ms`);
+    expect(m.logs).toContain('salida del instalador: Error writing temporary file');
+    expect(m.logs).toContain('entorno de la tarea: usuario=SYSTEM TEMP=C:\\Windows\\TEMP');
+  });
+
+  it('un instalador sin salida lo dice (no deja la línea vacía) y uno que sale con 0 solo anota el código', async () => {
+    const roto = montar({ instalador: { code: 2 } });
+    await actualizar(roto.ctx);
+    expect(roto.logs).toContain('salida del instalador: (vacía)');
+    const bien = montar();
+    await actualizar(bien.ctx);
+    expect(bien.logs.some((l: string) => /\/S: salió con 0 en 0 ms$/.test(l))).toBe(true);
+    expect(bien.logs.some((l: string) => l.startsWith('salida del instalador'))).toBe(false);
   });
 
   it('instalador colgado: taskkill /T /F tras INSTALADOR_MAX_MS y revertir', async () => {
@@ -1040,5 +1060,43 @@ describe('crearRun: env', () => {
       { env: { NODE_OPTIONS: '--max-old-space-size=1', KR_USER: 'a' }, timeoutMs: 20_000 },
     );
     expect(r.stdout).toBe('a|-');
+  });
+});
+
+describe('crearLog: el log de la tarea no se traga sus propios fallos', () => {
+  const ahora = () => new Date('2026-11-25T10:00:00.000Z');
+  it('escribe la línea con fecha por la consola y en actualizar.log', () => {
+    const out: string[] = [];
+    const ficheros: Array<[string, string]> = [];
+    const log = crearLog(ADMIN, {
+      out: (l: string) => out.push(l),
+      err: () => {
+        throw new Error('no debe avisar');
+      },
+      append: (f: string, t: string) => ficheros.push([f, t]),
+      now: ahora,
+    });
+    log('hola');
+    expect(out).toEqual(['2026-11-25T10:00:00.000Z hola']);
+    expect(ficheros).toEqual([
+      [join(ADMIN, 'logs', 'actualizar.log'), '2026-11-25T10:00:00.000Z hola\n'],
+    ]);
+  });
+  it('si no puede escribir el fichero lo dice por stderr (con la ruta y el motivo) y sigue', () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const log = crearLog(ADMIN, {
+      out: (l: string) => out.push(l),
+      err: (l: string) => err.push(l),
+      append: () => {
+        throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      },
+      now: ahora,
+    });
+    expect(() => log('hola')).not.toThrow();
+    expect(out).toEqual(['2026-11-25T10:00:00.000Z hola']);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toContain(join(ADMIN, 'logs', 'actualizar.log'));
+    expect(err[0]).toContain('EPERM');
   });
 });
