@@ -97,6 +97,8 @@ export const en: Record<TranslationKey, string> = {
     'RTSP cameras need ffmpeg and it isn’t available on this computer. Install it and restart the service.',
   'errors.code.DOMAIN_NOT_CONFIGURED':
     'This section isn’t connected yet. Connect it in «Connect» to make changes.',
+  'errors.code.ALARM_ACTIVE':
+    'The alarm is sounding or in its entry countdown, so it can’t be armed. Disarm it with the PIN first.',
 
   // --- Setup / wizard ---
   'setup.checking': 'Checking this installation…',
