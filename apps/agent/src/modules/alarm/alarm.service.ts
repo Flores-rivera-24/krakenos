@@ -414,7 +414,7 @@ export class AlarmService {
   > {
     if (this.iot.notConfigured) return { ok: false, causa: 'IoT sin configurar' };
     try {
-      return { ok: true, devices: await this.iot.listDevices() };
+      return { ok: true, devices: await withActionTimeout(() => this.iot.listDevices()) };
     } catch (err) {
       const causa = err instanceof Error && err.message ? err.message : 'error desconocido';
       return { ok: false, causa: causa.slice(0, 120) };

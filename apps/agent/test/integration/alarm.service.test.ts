@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { MockInstance } from 'vitest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomeEventBus } from '../../src/automations/event-bus.js';
+import { IOT_ACTION_TIMEOUT_MS } from '../../src/iot/action-timeout.js';
 import { CompositeIotManager } from '../../src/iot/composite.iot.js';
 import {
   AlarmBusyError,
@@ -829,12 +830,40 @@ describe('AlarmService (US-188)', () => {
       warn.mockRestore();
     });
 
+    it('sin caché, un listDevices que nunca resuelve vence, avisa y la siguiente comprobación vuelve a lanzarse', async () => {
+      const iot = new FakeIot();
+      const spy = vi.spyOn(iot, 'listDevices').mockImplementation(() => new Promise(() => {}));
+      let clock = 0;
+      const { service } = build(iot, () => clock);
+      const auditSpy = vi.spyOn(app, 'audit').mockImplementation(() => {});
+      await service.setConfig({ sensorDeviceIds: ['sensor-door'], exitDelaySec: 0 });
+      await service.armAlarm('away', 'ana@x');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await service.tick();
+        await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+        await vi.advanceTimersByTimeAsync(IOT_ACTION_TIMEOUT_MS + 100);
+        await service.failSafeSettled();
+        expect(
+          auditSpy.mock.calls.filter((c) => c[0].action === 'alarm.sensor_fault'),
+        ).toHaveLength(1);
+        clock += 31_000;
+        await service.tick();
+        await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+        await vi.advanceTimersByTimeAsync(IOT_ACTION_TIMEOUT_MS + 100);
+        await service.failSafeSettled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('stop() descarta una comprobación en vuelo sin auditar', async () => {
       const iot = new FakeIot();
       let release!: (d: IotDevice[]) => void;
       vi.spyOn(iot, 'listDevices').mockImplementation(() => new Promise((r) => (release = r)));
       const { service } = build(iot, () => 0);
       const auditSpy = vi.spyOn(app, 'audit').mockImplementation(() => {});
+      auditSpy.mockClear();
       await service.setConfig({ sensorDeviceIds: ['sensor-door'], exitDelaySec: 0 });
       await service.armAlarm('away', 'ana@x');
       await service.tick();
