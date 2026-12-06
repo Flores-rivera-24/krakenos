@@ -276,6 +276,22 @@ describe('SecuritySection', () => {
     );
   });
 
+  it('el selector de duración no ofrece nada por encima de 1 h (el servidor lo recorta)', async () => {
+    renderSection();
+    const select = await screen.findByLabelText(/duración del access token/i);
+    const valores = Array.from(select.querySelectorAll('option')).map((o) => o.value);
+    expect(valores).toEqual(['900', '3600']);
+  });
+
+  it('un valor guardado mayor de 1 h se muestra como 1 hora, sin opción fantasma', async () => {
+    renderSection(true, vi.fn(), { ...SETTINGS, accessTokenTtl: '28800' });
+    const select = (await screen.findByLabelText(
+      /duración del access token/i,
+    )) as HTMLSelectElement;
+    expect(select.value).toBe('3600');
+    expect(select.selectedOptions[0]?.textContent).toBe('1 hora');
+  });
+
   it.each([
     ['aplicado al instante (ya hay un banner)', { ok: true, aplicadoAlInstante: true }],
     ['con fallo al guardar', { ok: false, aplicadoAlInstante: false }],

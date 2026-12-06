@@ -2646,7 +2646,6 @@ export const en: Record<TranslationKey, string> = {
   'security.passkey.cancelled': 'Registration cancelled.',
   'security.ttl.15m': '15 minutes',
   'security.ttl.1h': '1 hour',
-  'security.ttl.8h': '8 hours',
   'security.sessionMeta': 'Created {created} · expires {expires}',
   'security.sessionRevoke': 'Revoke',
   'users.expiresAt': 'Expires {date}',
