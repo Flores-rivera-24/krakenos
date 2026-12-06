@@ -88,12 +88,13 @@ describe('texto mínimo y comandos copiables', () => {
     expect(rutas.length).toBeGreaterThan(200);
   });
 
+  // recorre apps/web/src: 20 ms medidos el 2026-12-05, el tope por defecto (5 s) cae bajo carga
   it('(a) nada se lee por debajo de 11 px', () => {
     const hallazgos = rutas.flatMap((r) =>
       tamanosChicos(nombreDe(r), sinComentariosConLineas(readFileSync(r, 'utf8'))),
     );
     expect(citar(hallazgos)).toEqual([]);
-  });
+  }, 20_000);
 
   it('(a) control positivo: ve px, rem, em, prefijos y el límite', () => {
     const muestra = [
@@ -111,10 +112,11 @@ describe('texto mínimo y comandos copiables', () => {
     ]);
   });
 
+  // recorre apps/web/src: 503 ms medidos el 2026-12-05, el tope por defecto (5 s) cae bajo carga
   it('(b) ningún <code> lleva truncate', () => {
     const hallazgos = rutas.flatMap((r) => codeTruncados(nombreDe(r), readFileSync(r, 'utf8')));
     expect(citar(hallazgos)).toEqual([]);
-  });
+  }, 20_000);
 
   it('(b) control positivo: ve literal, plantilla y prefijo; ignora lo demás', () => {
     const muestra = `

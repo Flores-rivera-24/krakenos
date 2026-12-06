@@ -113,9 +113,10 @@ const MUESTRA = [
 ].join('\n');
 
 describe('texto de JSX con literal a pelo', () => {
+  // recorre apps/web/src: 12 ms medidos el 2026-12-05, el tope por defecto (5 s) cae bajo carga
   it('el barrido encuentra el árbol', () => {
     expect(ficheros().filter((f) => f.endsWith('.tsx')).length).toBeGreaterThan(100);
-  });
+  }, 20_000);
 
   it('el detector sigue detectando, con su línea (control positivo)', () => {
     expect(
@@ -125,6 +126,7 @@ describe('texto de JSX con literal a pelo', () => {
     ).toEqual(['2:Clientes', '3:en línea', '4:· hecho', '5:Cerrar', '10:Texto en dos líneas']);
   });
 
+  // recorre apps/web/src: 455 ms medidos el 2026-12-05, el tope por defecto (5 s) cae bajo carga
   it('ningún componente escribe texto de JSX a pelo', () => {
     const culpables = escanear()
       .filter((h) => esCopy(h.texto))
@@ -135,8 +137,9 @@ describe('texto de JSX con literal a pelo', () => {
         'español. Muévelo al fragmento de su pantalla (`catalog/fragments/`) y `catalog/en.ts` y píntalo con `t()`. Si NO ' +
         'es copy (marca, sigla, unidad), añádelo a `RETENIDOS` con el motivo.',
     ).toEqual([]);
-  });
+  }, 20_000);
 
+  // recorre apps/web/src: 241 ms medidos el 2026-12-05, el tope por defecto (5 s) cae bajo carga
   it('la lista de retenidos y de unidades no tiene entradas obsoletas', () => {
     const textos = escanear().map((h) => h.texto);
     const vistos = new Set(textos);
@@ -150,5 +153,5 @@ describe('texto de JSX con literal a pelo', () => {
       'Entradas de `RETENIDOS`/`UNIDADES` que ya no aparecen como texto de JSX: quítalas (una ' +
         'allowlist que sobra es permiso para volver a meter copy).',
     ).toEqual([]);
-  });
+  }, 20_000);
 });

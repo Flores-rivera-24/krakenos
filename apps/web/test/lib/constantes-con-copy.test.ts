@@ -161,9 +161,10 @@ const MUESTRA = [
 ].join('\n');
 
 describe('constantes de módulo con copy ya escrito', () => {
+  // recorre apps/web/src: 7 ms medidos el 2026-12-05, el tope por defecto (5 s) cae bajo carga
   it('el barrido encuentra el árbol', () => {
     expect(ficheros().length).toBeGreaterThan(100);
-  });
+  }, 20_000);
 
   it('el detector sigue detectando, con su línea (control positivo)', () => {
     expect(
@@ -177,6 +178,7 @@ describe('constantes de módulo con copy ya escrito', () => {
     ]);
   });
 
+  // recorre apps/web/src: 517 ms medidos el 2026-12-05, el tope por defecto (5 s) cae bajo carga
   it('ninguna constante de módulo guarda copy ya escrito', () => {
     const culpables = escanear()
       .filter(({ nombre, h }) => !esLegitimo(nombre, h.valor))
@@ -188,8 +190,9 @@ describe('constantes de módulo con copy ya escrito', () => {
         'con `t()` al pintar. Si NO es copy (marca, id interno), añádelo a `MARCAS` o ' +
         '`INTERNOS` con el motivo.',
     ).toEqual([]);
-  });
+  }, 20_000);
 
+  // recorre apps/web/src: 219 ms medidos el 2026-12-05, el tope por defecto (5 s) cae bajo carga
   it('las listas de marcas e internos no tienen entradas obsoletas', () => {
     const hallazgos = escanear();
     const valores = new Set(hallazgos.map(({ h }) => h.valor));
@@ -203,5 +206,5 @@ describe('constantes de módulo con copy ya escrito', () => {
       'Entradas de `MARCAS`/`INTERNOS` que ya no casan con ninguna constante: quítalas ' +
         '(una allowlist que sobra es permiso para volver a meter copy).',
     ).toEqual([]);
-  });
+  }, 20_000);
 });
