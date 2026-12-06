@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Callout } from '@/components/ui/callout';
 import { CopyButton } from '@/components/ui/copy-button';
+import { Dialog } from '@/components/ui/dialog';
 import { StaleBadge } from '@/components/ui/stale-badge';
 import { WidgetError } from '@/components/ui/widget-error';
 import { RichText } from '@/components/ui/rich-text';
@@ -67,6 +68,8 @@ export function UpdateCard() {
   const [failed, setFailed] = useState(false);
   const [applying, setApplying] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  // Solo `windows-service`: reiniciar la app mientras se instala exige confirmación explícita.
+  const [confirming, setConfirming] = useState(false);
   const aliveRef = useRef(true);
 
   const load = useCallback(async () => {
@@ -199,7 +202,13 @@ export function UpdateCard() {
               <span>{t('settings.update.available', { version: plan.latest ?? '' })}</span>
             </div>
 
-            {plan.canSelfUpdate ? (
+            {plan.mode === 'windows-service' &&
+            (!plan.canSelfUpdate || plan.helperReady === false) ? (
+              // Sin la tarea de SYSTEM no hay botón ni comando que dar: se dice qué falta, y solo a quien administra.
+              isAdmin && (
+                <p className="text-kr-sm text-kr-secondary">{t('settings.update.taskMissing')}</p>
+              )
+            ) : plan.canSelfUpdate ? (
               plan.blockedReason === 'NODE_TOO_OLD' ? (
                 <Callout variant="warning" standing>
                   <RichText>
@@ -223,7 +232,12 @@ export function UpdateCard() {
               ) : (
                 isAdmin &&
                 retryInvited(plan) && (
-                  <Button onClick={() => void apply()} disabled={!canApply}>
+                  <Button
+                    onClick={() =>
+                      plan.mode === 'windows-service' ? setConfirming(true) : void apply()
+                    }
+                    disabled={!canApply}
+                  >
                     {applying ? t('settings.update.applying') : t('settings.update.applyNow')}
                   </Button>
                 )
@@ -238,8 +252,6 @@ export function UpdateCard() {
                   <CopyButton value={plan.dockerCommand} label={t('settings.update.copyCommand')} />
                 </div>
               </div>
-            ) : plan.mode === 'windows-service' ? (
-              <p className="text-kr-sm text-kr-secondary">{t('settings.update.manualWindows')}</p>
             ) : null}
           </div>
         ) : (
@@ -266,6 +278,31 @@ export function UpdateCard() {
           </div>
         )}
       </CardContent>
+
+      {confirming && plan && (
+        <Dialog open onClose={() => setConfirming(false)} aria-labelledby="dialog-update-title">
+          <h3 id="dialog-update-title" className="text-kr-lg font-semibold text-kr-primary">
+            {t('settings.update.confirmTitle', { version: plan.latest ?? '' })}
+          </h3>
+          <p className="mt-2 text-kr-sm text-kr-secondary">
+            {t('settings.update.confirmWindows', { current: plan.current ?? '' })}
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setConfirming(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setConfirming(false);
+                void apply();
+              }}
+            >
+              {t('settings.update.confirm')}
+            </Button>
+          </div>
+        </Dialog>
+      )}
     </Card>
   );
 }
@@ -300,7 +337,11 @@ function LastResult({
   if (!result.rolledBack && blocked?.code && blocked.code !== 'NODE_TOO_OLD') {
     return (
       <Callout variant="warning" standing>
-        <RichText>{t(BLOCKED_COPY[blocked.code as keyof typeof BLOCKED_COPY])}</RichText>
+        <RichText>
+          {mode === 'windows-service' && blocked.code === 'INSTALL_REFUSED'
+            ? t('settings.update.blocked.installRefusedWindows')
+            : t(BLOCKED_COPY[blocked.code as keyof typeof BLOCKED_COPY])}
+        </RichText>
       </Callout>
     );
   }
@@ -313,7 +354,9 @@ function LastResult({
         <RichText>
           {rollbackFailed.code === 'NO_PREVIOUS_PACKAGE'
             ? t('settings.update.lastNoPreviousPackage')
-            : t('settings.update.lastRollbackFailed')}
+            : mode === 'windows-service'
+              ? t('settings.update.lastRollbackFailedWindows')
+              : t('settings.update.lastRollbackFailed')}
         </RichText>
       </Callout>
     );
@@ -324,6 +367,14 @@ function LastResult({
       <p className="flex items-start gap-2 text-kr-xs text-warning">
         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
         {t('settings.update.lastStillInstalled', { from: result.fromVersion })}
+      </p>
+    );
+  }
+  if (result.rolledBack && mode === 'windows-service') {
+    return (
+      <p className="flex items-start gap-2 text-kr-xs text-warning">
+        <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+        {t('settings.update.lastRolledBackWindows', { from: result.fromVersion })}
       </p>
     );
   }

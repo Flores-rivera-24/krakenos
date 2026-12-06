@@ -45,6 +45,13 @@ import {
   readEnginesNode,
 } from '../../system/node-requirement.js';
 import type { UpdateChecker } from '../../system/update-check.js';
+import {
+  createTaskProbe,
+  newestResult,
+  readTaskState,
+  taskInProgress,
+  type TaskState,
+} from '../../system/windows-update.js';
 
 /**
  * Lanza el proceso actualizador para la versión `targetVersion` (detached) y
@@ -74,6 +81,10 @@ export function createHelperProbe(
     });
 }
 
+/** Texto que se da al admin cuando falta la tarea de actualización (instalador de Windows anterior). */
+export const TASK_MISSING_MESSAGE =
+  'Actualizar desde la app necesita la tarea de actualización que deja el instalador de Windows: instala esta versión a mano una vez con el instalador.';
+
 export interface UpdateServiceOptions {
   current: string;
   mode: DeployMode;
@@ -95,8 +106,10 @@ export interface UpdateServiceOptions {
   nodeVersion?: string;
   /** ¿Vive ese PID? Inyectable para tests; por defecto `kill(pid, 0)`. */
   isProcessAlive?: (pid: number) => boolean;
-  /** ¿Está activo el helper de root? Solo se consulta en modo `package`; inyectable para tests. */
+  /** ¿Está activo el helper de root (`package`) o existe la tarea de actualización (`windows-service`)? Inyectable para tests. */
   probeHelper?: () => Promise<boolean>;
+  /** Estado que escribe la tarea de SYSTEM en Windows; por defecto se lee de `KrakenOS-admin\estado`. */
+  readTaskState?: () => Promise<TaskState | null>;
 }
 
 export class UpdateService {
@@ -147,8 +160,15 @@ export class UpdateService {
   }
 
   private async helperReady(): Promise<boolean> {
+    if (this.opts.mode === 'windows-service') return (this.opts.probeHelper ?? createTaskProbe())();
     if (this.opts.mode !== 'package') return true;
     return (this.opts.probeHelper ?? createHelperProbe())();
+  }
+
+  /** Estado de la tarea de SYSTEM; solo existe en Windows. */
+  private async taskState(): Promise<TaskState | null> {
+    if (this.opts.mode !== 'windows-service') return null;
+    return (this.opts.readTaskState ?? readTaskState)();
   }
 
   private get canSelfUpdate(): boolean {
@@ -197,6 +217,8 @@ export class UpdateService {
     const windowRaw = await this.opts.readMaintenanceWindow();
     const window = parseMaintenanceWindow(windowRaw);
     const lock = await this.activeLock();
+    const task = await this.taskState();
+    const taskBusy = taskInProgress(task, this.now().getTime());
     const block = status.updateAvailable ? await this.nodeBlock(status.latest) : null;
     return {
       enabled: status.enabled,
@@ -206,10 +228,10 @@ export class UpdateService {
       mode: this.opts.mode,
       canSelfUpdate: this.canSelfUpdate,
       dockerCommand: this.opts.mode === 'docker' ? DOCKER_UPDATE_COMMAND : null,
-      inProgress: lock !== null,
-      inProgressSince: lock?.startedAt ?? null,
+      inProgress: lock !== null || taskBusy,
+      inProgressSince: lock?.startedAt ?? (taskBusy ? (task?.startedAt ?? null) : null),
       maintenanceWindow: window ? windowRaw.trim() : null,
-      lastResult: await this.readLastResult(),
+      lastResult: newestResult(await this.readLastResult(), task?.result ?? null),
       blockedReason: block?.reason ?? null,
       requiredNode: block?.required ?? null,
       helperReady: await this.helperReady(),
@@ -232,18 +254,12 @@ export class UpdateService {
         dockerCommand: DOCKER_UPDATE_COMMAND,
       };
     }
-    if (!canAutoUpdate(mode)) {
-      // `windows-service` (US-280): aún no hay camino de actualización
-      // propio (ni comando manual que dar), así que se dice tal cual en vez de fingir uno.
+    if (!(await this.helperReady())) {
       return {
         started: false,
         mode,
-        message: 'Este modo de instalación todavía no se actualiza desde aquí.',
+        message: mode === 'windows-service' ? TASK_MISSING_MESSAGE : HELPER_MISSING_MESSAGE,
       };
-    }
-
-    if (!(await this.helperReady())) {
-      return { started: false, mode, message: HELPER_MISSING_MESSAGE };
     }
 
     const status = await this.opts.checker.check();
@@ -261,7 +277,7 @@ export class UpdateService {
     if (block) return { started: false, mode, message: block.message };
     // Solo bloquea un lock VIVO: uno huérfano (el actualizador murió en su propio
     // reinicio, AUD3-20) se pisa en vez de dejar la función inservible.
-    if (await this.activeLock()) {
+    if ((await this.activeLock()) || taskInProgress(await this.taskState(), this.now().getTime())) {
       return { started: false, mode, message: 'Ya hay una actualización en curso.' };
     }
 

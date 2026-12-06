@@ -139,8 +139,55 @@ describe('cierre del instalador: tamaño, licencias y orden del smoke', () => {
       'Phase-Uninstall',
       'Phase-Upgrade',
       'Phase-FinalUninstall',
+      'Phase-UpdateViaTask',
     ]);
     expect(src).toContain('Restart-Service KrakenOS');
+  });
+});
+
+describe('el diagnóstico de una actualización por la tarea que falla', () => {
+  const smoke = readFileSync(resolve(ROOT, 'scripts/installer-smoke-windows.ps1'), 'utf8');
+  const diag = smoke.split('function Show-UpdateDiag')[1]?.split('\nfunction ')[0] ?? '';
+
+  it('vuelca el install-error.log, los rastros de NSIS y repite el instalador como SYSTEM si salió con error', () => {
+    expect(diag).toContain('Show-InstallErrorLog');
+    expect(diag).toContain('Show-RastrosDelInstalador');
+    expect(diag).toMatch(/instalador \(anterior \)\?sali[\s\S]*Show-DiagInstaladorSystem/);
+  });
+
+  it('busca rastros donde corre SYSTEM y en el temporal del usuario', () => {
+    const f = smoke.split('function Show-RastrosDelInstalador')[1]?.split('\nfunction ')[0] ?? '';
+    for (const sitio of [
+      'KrakenOS-admin',
+      'C:\\Windows\\Temp',
+      'C:\\Windows\\SystemTemp',
+      '$env:TEMP',
+    ])
+      expect(f, sitio).toContain(sitio.replace('KrakenOS-admin', 'Get-AdminDir'));
+  });
+
+  it('el experimento corre el mismo instalador como SYSTEM con las dos formas de lanzarlo, con y sin ventana', () => {
+    const f = smoke.split('function Show-DiagInstaladorSystem')[1]?.split('\nfunction ')[0] ?? '';
+    expect(f).toContain("spawn(exe, ['/S'], { cwd, windowsHide: true })"); // igual que crearRun
+    expect(f).toContain("Start-Process -FilePath $Exe -ArgumentList '/S' -Wait -PassThru");
+    expect(f).toContain('Stop-Process'); // sin ventana
+    expect(f).toContain('CON la ventana abierta');
+    expect(f).toContain('CONCLUSIÓN');
+  });
+
+  it('el experimento de SYSTEM no corre en la corrida que se esperaba fallar (la 0.0.3 rota)', () => {
+    expect(diag).toContain('$script:RunEsperado');
+    expect(smoke).toContain('$script:RunEsperado = $e.startedAt');
+  });
+
+  it('espera a que Actualizar esté libre justo antes de cada Start-Tarea (ni la corrida anterior ni su cola)', () => {
+    const lineas = smoke.split('\n');
+    const llamadas = lineas.flatMap((l, i) => (/^\s*Start-Tarea '/.test(l) ? [i] : []));
+    expect(llamadas.length).toBeGreaterThanOrEqual(3);
+    for (const i of llamadas)
+      expect(lineas.slice(Math.max(0, i - 3), i).join('\n'), `línea ${i + 1}`).toContain(
+        'Wait-TareaLibre',
+      );
   });
 });
 

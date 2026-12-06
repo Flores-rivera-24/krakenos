@@ -27,7 +27,8 @@ import {
 } from './system/package-update.js';
 import { createDefaultSnapshot, ProcessUpdateRunner } from './system/process-update-runner.js';
 import type { UpdateRunner } from './system/update-orchestrator.js';
-import { orchestrateUpdate, PACKAGE_STEPS } from './system/update-orchestrator.js';
+import { orchestrateUpdate, PACKAGE_STEPS, WINDOWS_STEPS } from './system/update-orchestrator.js';
+import { WindowsUpdateRunner } from './system/windows-update.js';
 import { resolveDbFile } from './system/restore.js';
 
 function readAgentVersion(): string {
@@ -57,39 +58,49 @@ async function main(): Promise<void> {
   }
 
   const port = Number(process.env.PORT ?? 3001);
-  const packageMode = detectDeployMode() === 'package';
+  const mode = detectDeployMode();
+  const packageMode = mode === 'package';
+  const windowsMode = mode === 'windows-service';
   // Modo paquete: el servidor habla HTTPS si `HTTPS_ENABLED=true` (lo deja `tls auto`). En `systemd` el sondeo
   // sigue siendo HTTP (preexistente, anotado en BACKLOG).
   const healthUrl = packageMode
     ? localHealthUrl(process.env)
     : (process.env.KRAKENOS_HEALTH_URL ?? `http://127.0.0.1:${port}/health/ready`);
   const dbFile = resolveDbFile(process.env.DATABASE_URL ?? 'file:./dev.db');
-  const runner: UpdateRunner = packageMode
-    ? new PackageUpdateRunner({
+  const runner: UpdateRunner = windowsMode
+    ? new WindowsUpdateRunner({
         repo: process.env.UPDATE_CHECK_REPO ?? '',
         installed: current,
-        platform: packagePlatform(process.env),
         stagingDir: packageStagingDir(agentPaths().dataDir),
         dbFile,
-        healthUrl,
-        helper: new SudoHelperRunner({
-          helperPath: process.env.WG_HELPER_PATH ?? '/usr/local/bin/krakenos-helper',
-          // `pkg-update` instala un paquete con apt/pacman: con los 15 s de siempre se mataría a mitad.
-          timeoutMs: 20 * 60_000,
-        }),
         snapshot: createDefaultSnapshot((m) => process.stderr.write(`${m}\n`)),
       })
-    : new ProcessUpdateRunner({
-        repoDir: agentPaths().repoDir,
-        serviceName: process.env.KRAKENOS_SERVICE_NAME ?? 'krakenos',
-        healthUrl,
-        dbFile,
-      });
+    : packageMode
+      ? new PackageUpdateRunner({
+          repo: process.env.UPDATE_CHECK_REPO ?? '',
+          installed: current,
+          platform: packagePlatform(process.env),
+          stagingDir: packageStagingDir(agentPaths().dataDir),
+          dbFile,
+          healthUrl,
+          helper: new SudoHelperRunner({
+            helperPath: process.env.WG_HELPER_PATH ?? '/usr/local/bin/krakenos-helper',
+            // `pkg-update` instala un paquete con apt/pacman: con los 15 s de siempre se mataría a mitad.
+            timeoutMs: 20 * 60_000,
+          }),
+          snapshot: createDefaultSnapshot((m) => process.stderr.write(`${m}\n`)),
+        })
+      : new ProcessUpdateRunner({
+          repoDir: agentPaths().repoDir,
+          serviceName: process.env.KRAKENOS_SERVICE_NAME ?? 'krakenos',
+          healthUrl,
+          dbFile,
+        });
 
   let result: UpdateResult;
   try {
     result = await orchestrateUpdate(runner, current, targetVersion, {
-      ...(packageMode ? { steps: PACKAGE_STEPS } : {}),
+      ...(windowsMode ? { steps: WINDOWS_STEPS } : packageMode ? { steps: PACKAGE_STEPS } : {}),
       onStep: (s) =>
         process.stdout.write(
           `[update] ${s.step}: ${s.status}${s.detail ? ` — ${s.detail}` : ''}\n`,
@@ -111,8 +122,12 @@ async function main(): Promise<void> {
   }
 
   try {
-    await mkdir(dirname(resultFile), { recursive: true });
-    await writeFile(resultFile, JSON.stringify(result), 'utf8');
+    // En Windows, si el pedido salió bien el resultado final es el que escribe la tarea de SYSTEM (este proceso
+    // muere con el servicio al instalar): escribir aquí un `ok` taparía un fallo posterior.
+    if (!(windowsMode && result.ok)) {
+      await mkdir(dirname(resultFile), { recursive: true });
+      await writeFile(resultFile, JSON.stringify(result), 'utf8');
+    }
   } finally {
     await rm(lockFile, { force: true });
   }

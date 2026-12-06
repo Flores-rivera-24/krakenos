@@ -95,14 +95,14 @@ export interface PackageTransport {
   ): Promise<{ sha256: string; size: number }>;
 }
 
-const MANIFEST_MAX = 256 * 1024;
-const SIG_MAX = 1024;
+export const MANIFEST_MAX = 256 * 1024;
+export const SIG_MAX = 1024;
 const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 const HEALTH_RETRIES = 10;
 const HEALTH_INTERVAL_MS = 3000;
 // `dueño/repo` con la forma de GitHub: nada de `..`, `?`, `#` ni dominios en medio.
-const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.\.?$)[A-Za-z0-9._-]+$/;
-const TARGET = /^\d+\.\d+\.\d+$/;
+export const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.\.?$)[A-Za-z0-9._-]+$/;
+export const TARGET = /^\d+\.\d+\.\d+$/;
 
 async function okResponse(url: string, timeoutMs: number): Promise<Response> {
   const res = await safeFetch(url, {
@@ -185,8 +185,86 @@ const RC_NO_PREVIOUS = 66;
 const RC_NOTHING = 67;
 const RC_STILL_INSTALLED = 68;
 
+export interface StagedRelease {
+  pkg: string;
+  manifest: string;
+  sig: string;
+  version: string;
+}
+
+export interface StageOptions {
+  repo: string;
+  installed: string;
+  platform: Platform;
+  stagingDir: string;
+  targetVersion: string;
+  transport?: PackageTransport;
+  publicKeyPem?: string;
+}
+
+/**
+ * Descarga y verifica manifiesto, firma y paquete de `targetVersion` y deja en `stagingDir` los bytes EXACTOS
+ * que verificó el agente (quien instale vuelve a verificar). Vacía antes el directorio: nada de restos de una
+ * petición anterior. Compartido por el modo paquete (Linux) y el de Windows.
+ */
+export async function stageVerifiedRelease(o: StageOptions): Promise<StagedRelease> {
+  const { repo, stagingDir, targetVersion } = o;
+  if (!REPO.test(repo)) throw new Error('El repositorio de actualizaciones no es válido.');
+  if (!TARGET.test(targetVersion)) throw new Error('La versión de destino no es válida.');
+  const transport = o.transport ?? defaultPackageTransport;
+  const base = `https://github.com/${repo}/releases/download/v${targetVersion}`;
+
+  // Firma y upgrade se resuelven ANTES de pedir el paquete.
+  const bytes = await transport.getBytes(`${base}/manifest.json`, MANIFEST_MAX);
+  const sigBytes = await transport.getBytes(`${base}/manifest.json.sig`, SIG_MAX);
+  const manifest = verifyAndParse(
+    bytes,
+    sigBytes.toString('utf8'),
+    o.publicKeyPem ?? UPDATE_PUBLIC_KEY_PEM,
+  );
+  if (manifest.version !== targetVersion) {
+    throw new UpdateBlockedError(
+      'BAD_PACKAGE',
+      `El manifiesto es de la versión ${manifest.version}, no de la ${targetVersion}.`,
+    );
+  }
+  checkUpgrade(manifest, o.installed);
+  const art = artifactFor(manifest, o.platform);
+
+  // Directorio limpio: nada de restos de un intento anterior que el instalador pudiera recoger.
+  await mkdir(stagingDir, { recursive: true, mode: 0o700 });
+  for (const f of await readdir(stagingDir)) await rm(join(stagingDir, f), { force: true });
+  // Todo va a nombre temporal y solo se renombra cuando el paquete cuadra; si algo falla, no queda nada.
+  const names = ['manifest.json', 'manifest.json.sig', art.name];
+  const part = (n: string) => join(stagingDir, `.${n}.part`);
+  try {
+    await writeFile(part(names[0]!), bytes, { mode: 0o600 });
+    await writeFile(part(names[1]!), sigBytes, { mode: 0o600 });
+    const got = await transport.download(`${base}/${art.name}`, part(art.name), art.size);
+    if (got.size !== art.size || got.sha256 !== art.sha256) {
+      throw new UpdateBlockedError(
+        'BAD_PACKAGE',
+        'El paquete descargado no coincide con el manifiesto firmado (suma o tamaño); no se instala.',
+      );
+    }
+    for (const n of names) await renameWithRetry(part(n), join(stagingDir, n));
+  } catch (err) {
+    for (const n of names) {
+      await rm(part(n), { force: true });
+      await rm(join(stagingDir, n), { force: true });
+    }
+    throw err;
+  }
+  return {
+    pkg: join(stagingDir, art.name),
+    manifest: join(stagingDir, names[0]!),
+    sig: join(stagingDir, names[1]!),
+    version: targetVersion,
+  };
+}
+
 export class PackageUpdateRunner implements UpdateRunner {
-  private staged: { pkg: string; manifest: string; sig: string; version: string } | null = null;
+  private staged: StagedRelease | null = null;
 
   constructor(private readonly opts: PackageUpdateRunnerOptions) {}
 
@@ -195,60 +273,15 @@ export class PackageUpdateRunner implements UpdateRunner {
   }
 
   async fetch(targetVersion: string): Promise<void> {
-    const { repo, stagingDir } = this.opts;
-    if (!REPO.test(repo)) throw new Error('El repositorio de actualizaciones no es válido.');
-    if (!TARGET.test(targetVersion)) throw new Error('La versión de destino no es válida.');
-    const transport = this.opts.transport ?? defaultPackageTransport;
-    const base = `https://github.com/${repo}/releases/download/v${targetVersion}`;
-
-    // Firma y upgrade se resuelven ANTES de pedir el paquete.
-    const bytes = await transport.getBytes(`${base}/manifest.json`, MANIFEST_MAX);
-    const sigBytes = await transport.getBytes(`${base}/manifest.json.sig`, SIG_MAX);
-    const manifest = verifyAndParse(
-      bytes,
-      sigBytes.toString('utf8'),
-      this.opts.publicKeyPem ?? UPDATE_PUBLIC_KEY_PEM,
-    );
-    if (manifest.version !== targetVersion) {
-      throw new UpdateBlockedError(
-        'BAD_PACKAGE',
-        `El manifiesto es de la versión ${manifest.version}, no de la ${targetVersion}.`,
-      );
-    }
-    checkUpgrade(manifest, this.opts.installed);
-    const art = artifactFor(manifest, this.opts.platform);
-
-    // Directorio limpio: nada de restos de un intento anterior que el helper pudiera recoger.
-    await mkdir(stagingDir, { recursive: true, mode: 0o700 });
-    for (const f of await readdir(stagingDir)) await rm(join(stagingDir, f), { force: true });
-    // Root vuelve a verificar: se dejan los bytes EXACTOS que verificó el agente. Todo va
-    // a nombre temporal y solo se renombra cuando el paquete cuadra; si algo falla, no queda nada.
-    const names = ['manifest.json', 'manifest.json.sig', art.name];
-    const part = (n: string) => join(stagingDir, `.${n}.part`);
-    try {
-      await writeFile(part(names[0]!), bytes, { mode: 0o600 });
-      await writeFile(part(names[1]!), sigBytes, { mode: 0o600 });
-      const got = await transport.download(`${base}/${art.name}`, part(art.name), art.size);
-      if (got.size !== art.size || got.sha256 !== art.sha256) {
-        throw new UpdateBlockedError(
-          'BAD_PACKAGE',
-          'El paquete descargado no coincide con el manifiesto firmado (suma o tamaño); no se instala.',
-        );
-      }
-      for (const n of names) await renameWithRetry(part(n), join(stagingDir, n));
-    } catch (err) {
-      for (const n of names) {
-        await rm(part(n), { force: true });
-        await rm(join(stagingDir, n), { force: true });
-      }
-      throw err;
-    }
-    this.staged = {
-      pkg: join(stagingDir, art.name),
-      manifest: join(stagingDir, names[0]!),
-      sig: join(stagingDir, names[1]!),
-      version: targetVersion,
-    };
+    this.staged = await stageVerifiedRelease({
+      repo: this.opts.repo,
+      installed: this.opts.installed,
+      platform: this.opts.platform,
+      stagingDir: this.opts.stagingDir,
+      targetVersion,
+      ...(this.opts.transport ? { transport: this.opts.transport } : {}),
+      ...(this.opts.publicKeyPem ? { publicKeyPem: this.opts.publicKeyPem } : {}),
+    });
   }
 
   async apply(): Promise<void> {

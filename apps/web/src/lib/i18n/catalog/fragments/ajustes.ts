@@ -63,8 +63,12 @@ export const esAjustes = {
   'settings.update.cancelling': 'Cancelando…',
   'settings.update.cancelled': 'Actualización cancelada',
   'settings.update.cancelError': 'No se pudo cancelar la actualización',
-  'settings.update.manualWindows':
-    'En Windows, KrakenOS todavía no se actualiza solo desde aquí: instala la versión nueva a mano.',
+  'settings.update.confirmTitle': '¿Actualizar KrakenOS a la versión {version}?',
+  'settings.update.confirmWindows':
+    'KrakenOS se reiniciará mientras se instala la versión nueva (unos minutos). La ventana de escritorio se cerrará y se volverá a abrir sola al terminar; en el navegador, la página se reconecta sola. Si la versión nueva no arranca, se vuelve sola a la {current}.',
+  'settings.update.confirm': 'Sí, actualizar',
+  'settings.update.taskMissing':
+    'Para actualizar desde la app hace falta la tarea de actualización que instala el instalador de Windows. Instala esta versión a mano una vez con el instalador; las siguientes se instalarán desde aquí.',
   'settings.update.dockerHint':
     'En Docker el contenedor no puede auto-actualizarse. Usa este comando:',
   'settings.update.copyCommand': 'Copiar comando',
@@ -91,12 +95,18 @@ export const esAjustes = {
     'La última actualización no se instaló: la versión publicada no trae paquete para este sistema. No se ha instalado nada.',
   'settings.update.blocked.installRefused':
     'La última actualización no se instaló: el sistema no permitió instalar el paquete. No se ha cambiado nada. El detalle está en el registro del servidor.',
+  'settings.update.blocked.installRefusedWindows':
+    'La última actualización no se instaló: Windows no tenía todo lo necesario para instalarla con vuelta atrás (instalador anterior verificado, copia de la base o espacio libre). No se ha cambiado nada. El detalle está en <c>%ProgramData%\\KrakenOS-admin\\logs\\actualizar.log</c>.',
   'settings.update.lastStillInstalled':
     'La última actualización falló antes de instalarse: no se reinstaló nada y sigue instalada la versión {from}.',
+  'settings.update.lastRolledBackWindows':
+    'La última actualización falló y se revirtió: se restauró la base de datos y se reinstaló la versión anterior ({from}).',
   'settings.update.lastRolledBackPackage':
     'La última actualización falló y se revirtió: se restauró la base de datos y se reinstaló el paquete anterior ({from}).',
   'settings.update.lastNoPreviousPackage':
     'La última actualización falló. Se restauró la base de datos y se arrancó el servicio, pero no había un paquete anterior que reinstalar (era la primera actualización por paquete), así que sigue instalada la versión nueva. Si no funciona bien, reinstala a mano el paquete que tenías.',
+  'settings.update.lastRollbackFailedWindows':
+    'La última actualización falló y no se pudo revertir, así que KrakenOS puede haber quedado a medias. Vuelve a instalar a mano la versión que tenías con su instalador; el detalle está en <c>%ProgramData%\\KrakenOS-admin\\logs\\actualizar.log</c>.',
   'settings.update.lastRollbackFailed':
     'La última actualización falló y no se pudo revertir, así que el sistema puede haber quedado a medias. Revisa el servicio en el servidor con <c>systemctl status krakenos</c>; si no arranca, reinstala la versión que tenías.',
   'settings.update.lastNodeTooOld':

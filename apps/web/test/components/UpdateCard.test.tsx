@@ -105,20 +105,25 @@ describe('UpdateCard — actualización one-click (US-116 / US-190)', () => {
     expect(screen.queryByRole('button', { name: /Actualizar ahora/ })).not.toBeInTheDocument();
   });
 
-  it.each([['windows-service', /instala la versión nueva a mano/]] as const)(
-    'en modo %s (sin camino de actualización) no inventa botón ni comando, avisa de la versión y dice por qué no hay botón',
-    async (mode, porQue) => {
+  it.each([
+    ['canSelfUpdate false', { canSelfUpdate: false }],
+    ['helperReady false', { helperReady: false }],
+  ] as const)(
+    'windows-service sin tarea (%s): taskMissing, sin botón ni comando sudo',
+    async (_caso, over) => {
       apiMock.get.mockResolvedValue({
         ...basePlan,
-        mode,
-        canSelfUpdate: false,
+        mode: 'windows-service',
         dockerCommand: null,
+        ...over,
       });
       render(<UpdateCard />);
       expect(await screen.findByText(/1\.2\.0/)).toBeInTheDocument();
-      expect(await screen.findByText(porQue)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/tarea de actualización que instala el instalador de Windows/),
+      ).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Actualizar ahora/ })).not.toBeInTheDocument();
-      // sin comando no hay bloque del comando (antes: una caja vacía con «copiar»)
+      expect(screen.queryByText(/sudo krakenos-setup/)).not.toBeInTheDocument();
       expect(screen.queryByText(/docker compose pull/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Copiar/i })).not.toBeInTheDocument();
     },
@@ -505,4 +510,126 @@ describe('UpdateCard: actualización por paquete', () => {
       expect(screen.queryByText(/texto crudo del sistema/)).not.toBeInTheDocument();
     },
   );
+});
+
+describe('UpdateCard: actualización en Windows (US-291b)', () => {
+  const winPlan: UpdatePlan = { ...basePlan, mode: 'windows-service', canSelfUpdate: true };
+  const winResult = (over: Partial<NonNullable<UpdatePlan['lastResult']>>) => ({
+    ok: false,
+    rolledBack: false,
+    fromVersion: '1.0.0',
+    targetVersion: '1.2.0',
+    steps: [],
+    finishedAt: '2026-07-13T10:00:00.000Z',
+    ...over,
+  });
+
+  beforeEach(() => {
+    apiMock.get.mockReset();
+    apiMock.post.mockReset();
+    toastMock.success.mockReset();
+    toastMock.error.mockReset();
+    setAdmin('admin');
+  });
+  afterEach(() => setLocale('es', { persist: false }));
+
+  it('«Actualizar ahora» abre la confirmación y no llama a apply', async () => {
+    apiMock.get.mockResolvedValue(winPlan);
+    render(<UpdateCard />);
+    fireEvent.click(await screen.findByRole('button', { name: /Actualizar ahora/ }));
+    expect(await screen.findByText('¿Actualizar KrakenOS a la versión 1.2.0?')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Si la versión nueva no arranca, se vuelve sola a la 1\.0\.0\./),
+    ).toBeInTheDocument();
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it('confirmar llama a /system/update/apply una vez; Cancelar no', async () => {
+    apiMock.get.mockResolvedValue(winPlan);
+    apiMock.post.mockResolvedValue({ started: true, mode: 'windows-service', message: 'x' });
+    render(<UpdateCard />);
+    fireEvent.click(await screen.findByRole('button', { name: /Actualizar ahora/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancelar' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('¿Actualizar KrakenOS a la versión 1.2.0?'),
+      ).not.toBeInTheDocument(),
+    );
+    expect(apiMock.post).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Actualizar ahora/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, actualizar' }));
+    await waitFor(() => expect(apiMock.post).toHaveBeenCalledWith('/system/update/apply', {}));
+    expect(apiMock.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['systemd', 'package'] as const)(
+    '%s sigue sin confirmación: «Actualizar ahora» llama a apply directo',
+    async (mode) => {
+      apiMock.get.mockResolvedValue({ ...basePlan, mode });
+      apiMock.post.mockResolvedValue({ started: true, mode, message: 'x' });
+      render(<UpdateCard />);
+      fireEvent.click(await screen.findByRole('button', { name: /Actualizar ahora/ }));
+      await waitFor(() => expect(apiMock.post).toHaveBeenCalledWith('/system/update/apply', {}));
+      expect(screen.queryByText(/¿Actualizar KrakenOS/)).not.toBeInTheDocument();
+    },
+  );
+
+  it('revertida en Windows: dice que se restauró la base y se reinstaló la versión anterior', async () => {
+    apiMock.get.mockResolvedValue({
+      ...winPlan,
+      updateAvailable: false,
+      latest: '1.0.0',
+      lastResult: winResult({ rolledBack: true, steps: [{ step: 'rollback', status: 'ok' }] }),
+    });
+    render(<UpdateCard />);
+    expect(
+      await screen.findByText(
+        /se restauró la base de datos y se reinstaló la versión anterior \(1\.0\.0\)/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('rollback fallido en Windows: lastRollbackFailedWindows (sin reintentar)', async () => {
+    apiMock.get.mockResolvedValue({
+      ...winPlan,
+      updateAvailable: false,
+      latest: '1.0.0',
+      lastResult: winResult({ steps: [{ step: 'rollback', status: 'failed' }] }),
+    });
+    render(<UpdateCard />);
+    expect(
+      await screen.findByText(/no se pudo revertir, así que KrakenOS puede haber quedado a medias/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Actualizar ahora/ })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/%ProgramData%\\KrakenOS-admin\\logs\\actualizar\.log/),
+    ).toBeInTheDocument();
+  });
+
+  it('un viewer con windows-service sin tarea no ve taskMissing ni nada que pida acción', async () => {
+    setAdmin('viewer');
+    apiMock.get.mockResolvedValue({ ...winPlan, helperReady: false });
+    render(<UpdateCard />);
+    expect(await screen.findByText(/1\.2\.0/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/tarea de actualización que instala el instalador/),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Actualizar ahora/ })).not.toBeInTheDocument();
+  });
+
+  it('INSTALL_REFUSED en Windows: installRefusedWindows', async () => {
+    apiMock.get.mockResolvedValue({
+      ...winPlan,
+      lastResult: winResult({
+        steps: [{ step: 'apply', status: 'failed', code: 'INSTALL_REFUSED' }],
+      }),
+    });
+    render(<UpdateCard />);
+    expect(
+      await screen.findByText(
+        /Windows no tenía todo lo necesario para instalarla con vuelta atrás/,
+      ),
+    ).toBeInTheDocument();
+  });
 });

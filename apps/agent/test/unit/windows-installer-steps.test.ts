@@ -38,6 +38,7 @@ function fakeRun(
   const rehechas = new Set<string>();
   const conDueno = new Set<string>();
   const conServicio = new Map<string, string>();
+  const denegadas = new Map<string, string>();
   let pendiente = false; // HKLM\\SOFTWARE\\KrakenOS\\CaPendienteRotar
   return async (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
     const linea = [cmd, ...args].join(' ');
@@ -46,6 +47,8 @@ function fakeRun(
     const sidServicio = /\*(S-1-5-80[-\d]+):/.exec(linea)?.[1];
     if (cmd === 'icacls' && args[1] === '/grant:r' && sidServicio)
       conServicio.set(args[0] as string, sidServicio);
+    if (cmd === 'icacls' && args[1] === '/deny')
+      denegadas.set(args[0] as string, /\*(S-[-\d]+):/.exec(args[2] ?? '')?.[1] ?? '');
     if (cmd === 'icacls' && args[1] === '/setowner') conDueno.add(args[0] as string);
     const rehecha = /SetAccessControl\('([^']*)'/.exec(linea)?.[1];
     if (rehecha) rehechas.add(rehecha);
@@ -62,19 +65,25 @@ function fakeRun(
     const salida = Object.keys(stdouts).find((k) => linea.includes(k));
     // Lectura de la ACL por SID: la de un despliegue bueno (SYSTEM y Administradores, y el servicio si ya se le dio).
     let lectura = '';
+    // El registro de las tareas de actualización lee de vuelta la DACL que se pidió: un registro perfecto.
+    if (cmd === 'powershell.exe' && linea.includes('RegisterTask'))
+      return { code: 0, stdout: `SDDL:${o?.env?.KR_SDDL}` };
     if (cmd === 'powershell.exe') {
       const dir = /GetAccessControl\('([^']*)'\)/.exec(linea)?.[1] ?? '';
       const ajeno = opt.dueno && !conDueno.has(dir) ? opt.dueno : 'S-1-5-32-544';
       lectura = [
         `OWNER:${ajeno}`,
-        ...(abierta && !rehechas.has(dir)
+        // Las subcarpetas de KrakenOS-admin heredan de su raíz, que ya es solo de administradores.
+        ...(abierta && !rehechas.has(dir) && !/KrakenOS-admin[\\/]/.test(dir)
           ? ['S-1-5-32-545|ReadAndExecute, Synchronize|Allow|True']
           : []),
-        'S-1-5-18|FullControl|Allow|False',
-        'S-1-5-32-544|FullControl|Allow|False',
+        // Las subcarpetas de KrakenOS-admin reciben SYSTEM y Administradores heredadas hasta rehacer su DACL.
+        `S-1-5-18|FullControl|Allow|${/KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False'}`,
+        `S-1-5-32-544|FullControl|Allow|${/KrakenOS-admin[\\/]/.test(dir) && !rehechas.has(dir) ? 'True' : 'False'}`,
+        ...(denegadas.has(dir) ? [`${denegadas.get(dir)}|Delete|Deny|False`] : []),
         ...(conServicio.has(dir)
           ? [
-              ...(/tls$/.test(dir)
+              ...(/(tls|estado)$/.test(dir)
                 ? [`${conServicio.get(dir)}|ReadAndExecute, Synchronize|Allow|False`]
                 : [
                     `${conServicio.get(dir)}|Modify, Synchronize|Allow|False`,
@@ -125,6 +134,11 @@ function fakeFs(events: Ev[], nodos: Record<string, Nodo> = {}) {
       events.push(`mkdir${o?.recursive ? ' -p' : ''} ${p}`);
       if (!o?.recursive && nodos[p]) throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
       if (!nodos[p]) nodos[p] = { kind: 'dir', entries: [] };
+    },
+    copyFile: async (a: string, b: string) => {
+      events.push(`copy ${a} ${b}`);
+      if (!nodos[a]) throw enoent();
+      nodos[b] = { ...(nodos[a] as Nodo) };
     },
     rename: async (a: string, b: string) => {
       events.push(`rename ${a} ${b}`);
@@ -1193,6 +1207,7 @@ describe('runInstall', () => {
     const ev: Ev[] = [];
     const nodos: Record<string, Nodo> = {
       [xmlPath]: { kind: 'file', text: '<env name="PORT" value="3001"/>' },
+      [join(INST, 'node', 'node.exe')]: { kind: 'file', text: 'NODO' },
     };
     if (opts.envPrevio) {
       nodos[DATOS] = { kind: 'dir', entries: ['.env'] };
@@ -1270,6 +1285,53 @@ describe('runInstall', () => {
     expect(i(' install')).toBeLessThan(i('/grant:r *S-1-5-80'));
     expect(i('/grant:r *S-1-5-80')).toBeLessThan(i(' start'));
     expect(r.port).toBe(3001);
+  });
+
+  it('actualización desde la app: KrakenOS-admin antes del .env; estado y tareas en antesDeArrancar, tras el SID; el .exe se guarda tras Version', async () => {
+    const { ev, deps, nodos } = montar();
+    const exe = join('C:', 'Users', 'x', 'KrakenOS-Setup-1.2.3-x64.exe');
+    nodos[exe] = { kind: 'file', text: 'EXE' };
+    await runInstall({ ...deps, installerPath: exe });
+    const i = (s: string) => ev.findIndex((l) => l.includes(s));
+    const admin = join('C:', 'ProgramData', 'KrakenOS-admin');
+    expect(i(`SetAccessControl('${admin}'`)).toBeLessThan(i('ensureEnv'));
+    expect(i(`/v AdminDir`)).toBeLessThan(i('ensureEnv'));
+    expect(i('node-')).toBeGreaterThan(i('schtasks'));
+    expect(i('node-')).toBeLessThan(i(' install'));
+    const grant = i('/grant:r *S-1-5-80');
+    expect(i(`${join(admin, 'estado')} /grant:r`)).toBeGreaterThan(grant);
+    // el servicio no puede renombrar ni borrar data\\ y prisma\\: tras darle acceso y antes de arrancarlo
+    const deny = i(`${join('C:', 'ProgramData', 'KrakenOS', 'prisma')} /deny *S-1-5-80`);
+    expect(deny).toBeGreaterThan(grant);
+    expect(i(`${join('C:', 'ProgramData', 'KrakenOS', 'data')} /deny *S-1-5-80`)).toBeGreaterThan(
+      grant,
+    );
+    expect(deny).toBeLessThan(i(' start'));
+    expect(i("RegisterTask('Actualizar'")).toBeGreaterThan(i(`${join(admin, 'estado')} /grant:r`));
+    expect(i("RegisterTask('Recuperar'")).toBeGreaterThan(i("RegisterTask('Actualizar'"));
+    expect(i("RegisterTask('Recuperar'")).toBeLessThan(i(' start'));
+    expect(i(`copy ${exe}`)).toBeGreaterThan(i('/v Version'));
+  });
+
+  it('si guardar el instalador falla, la instalación termina bien y lo dice (la vuelta atrás quedará sin él)', async () => {
+    const { ev, deps } = montar();
+    const lineas: string[] = [];
+    const exe = join('C:', 'Users', 'x', 'KrakenOS-Setup-1.2.3-x64.exe'); // sin nodo: copyFile lanza ENOENT
+    await expect(
+      runInstall({ ...deps, installerPath: exe, log: (l: string) => lineas.push(l) }),
+    ).resolves.toBeDefined();
+    expect(ev.some((l) => l.includes('/v Version'))).toBe(true);
+    expect(lineas.some((l) => /instalador/i.test(l) && /vuelta atrás/.test(l))).toBe(true);
+  });
+
+  it('--installer que no es una ruta absoluta a un .exe se ignora con un aviso', async () => {
+    for (const installerPath of ['KrakenOS-Setup.exe', 'C:\\x\\setup.msi']) {
+      const { ev, deps } = montar();
+      const lineas: string[] = [];
+      await runInstall({ ...deps, installerPath, log: (l: string) => lineas.push(l) });
+      expect(ev.some((l) => l.startsWith('copy') && l.includes(installerPath))).toBe(false);
+      expect(lineas.some((l) => l.includes('--installer ignorado'))).toBe(true);
+    }
   });
 
   it('un .env que existe pero no se puede leer (EBUSY) hace fallar la instalación y no se reescribe; solo ENOENT cuenta como «no hay»', async () => {
@@ -1556,6 +1618,7 @@ describe('runInstall: cortafuegos, red y energía', () => {
         text: '<env name="PORT" value="3001"/>',
       },
       [join(DATOS, '.env')]: { kind: 'file', text: envPrevio },
+      [join(INST, 'node', 'node.exe')]: { kind: 'file', text: 'NODO' },
     };
     const base = fakeRun(
       ev,
@@ -1715,7 +1778,7 @@ describe('installer-hooks.nsh (servicio)', () => {
     expect(m).toMatch(
       /\$\{If\} \$\{Silent\}\s+StrCpy \$R7 ""\s+\$\{Else\}\s+StrCpy \$R7 " --interactive"/,
     );
-    expect(m).toMatch(/install --lang \$R8 --version \${VERSION}\$R7'/);
+    expect(m).toMatch(/install --lang \$R8 --version \${VERSION}\$R7 --installer "\$EXEPATH"'/);
   });
 
   it('PREINSTALL para el servicio previo y aborta si no puede', () => {
@@ -2027,6 +2090,18 @@ describe('uninstallAll', () => {
     );
     expect(borrados(lineas).filter((l) => l.includes(DATOS))).toEqual([]);
     expect(sueltos(lineas)).toEqual([]);
+  });
+
+  it('la tarea de borrado vacía TODA la carpeta \\KrakenOS (también las de reabrir la ventana, ocultas o no) sin filtrar por nombre', async () => {
+    const m = maquina();
+    await uninstallAll(base(m));
+    const ps = m.ev.find((l) => l.includes('DeleteTask'))!;
+    expect(ps).toContain("GetFolder('\\KrakenOS')");
+    expect(ps).toContain('GetTasks(1)'); // 1 = TASK_ENUM_HIDDEN: incluye las ocultas
+    expect(ps).toMatch(
+      /foreach \(\$t in \$f\.GetTasks\(1\)\) \{ \$f\.DeleteTask\(\$t\.Name, 0\) \}/,
+    );
+    expect(ps).toContain("DeleteFolder('KrakenOS', 0)");
   });
 
   it('el thumbprint sale de HKLM: no se lee nada de la carpeta de datos', async () => {

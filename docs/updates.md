@@ -177,6 +177,32 @@ reemplaza la carpeta.
 en Windows se instala la versión nueva a mano, ejecutando el instalador nuevo encima (ver
 [Instalar en Windows](install-windows.md#actualizar)).
 
+### Windows — tarea de SYSTEM, con confirmación
+
+En Windows la actualización desde la app la hace una **tarea programada de SYSTEM** (`\KrakenOS\Actualizar`), no el
+servicio. El agente, que no tiene privilegios, solo deja la petición y arranca la tarea; la tarea (`packaging/windows/installer/actualizar.mjs`)
+verifica todo por su cuenta: firma y suma del paquete, que el instalador anterior esté a salvo, copia de la base de datos y espacio
+libre. Si algo de eso falta, **no se instala nada** y la tarjeta dice por qué (`INSTALL_REFUSED`).
+
+- **Dónde:** el estado de la tarea vive en `%ProgramData%\KrakenOS-admin\estado\actualizacion.json` y su registro en
+  `%ProgramData%\KrakenOS-admin\logs\actualizar.log`. La carpeta `KrakenOS-admin` la escriben solo SYSTEM y Administradores: el servicio la lee, no la modifica.
+- **Vuelta atrás:** si la versión nueva falla, la tarea restaura la base de datos y reinstala la versión anterior, y la tarjeta
+  lo dice (`revertida`). Si ni la reversión sale bien, la tarjeta lo dice también y **no ofrece reintentar**: hay que reinstalar
+  a mano con el instalador de la versión que tenías.
+- **Confirmación:** «Actualizar ahora» abre antes una confirmación. Avisa de que KrakenOS se reinicia mientras se instala (unos
+  minutos) y de que la **ventana de escritorio se cierra** durante la instalación. Al terminar, la ventana **se vuelve a abrir
+  sola** en la sesión de quien la tenía abierta; si no vuelve (por ejemplo, porque se cerró la sesión), se abre desde el menú
+  Inicio. En el navegador, la página se reconecta sola.
+- **Si el equipo se reinicia a mitad:** el estado queda en `actualizacion.json` y la tarjeta lo muestra al volver. El «en curso»
+  que no se libera solo se trata en la sección «Si se queda en curso para siempre», más arriba.
+- **Si Windows se reinicia a mitad de una actualización:** la tarea `\KrakenOS\Recuperar` se dispara al arrancar, con un
+  minuto de retraso, y mira en qué fase quedó. Si la versión nueva ya estaba instalada y responde, la marca como correcta. Si no
+  responde, **revierte**: restaura la base de datos y reinstala la versión anterior, como en una actualización fallida. Si se
+  interrumpió antes de instalar (fase de verificación), no revierte nada y deja constancia de que sigue instalada la versión anterior.
+- **Desde la 0.2.0, la primera vez es a mano.** Las versiones anteriores a esta no traen la tarea. Instala la versión nueva
+  con su instalador (encima, como hasta ahora); desde esa, la tarjeta ofrece **Actualizar ahora**. Sin la tarea, la tarjeta
+  dice que hace falta y no muestra botón ni comando.
+
 ### Docker — comando manual (honesto)
 
 El contenedor **no puede auto-reemplazarse**, así que la tarjeta muestra el comando a
