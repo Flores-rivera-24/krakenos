@@ -607,7 +607,6 @@ export const esAjustes = {
   'security.passkey.cancelled': 'Registro cancelado.',
   'security.ttl.15m': '15 minutos',
   'security.ttl.1h': '1 hora',
-  'security.ttl.8h': '8 horas',
   'security.sessionMeta': 'Creada {created} · expira {expires}',
   'security.sessionRevoke': 'Revocar',
 } as const;
