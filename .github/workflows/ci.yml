@@ -501,7 +501,7 @@ jobs:
   instalador-windows:
     name: instalador (windows)
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -585,19 +585,30 @@ jobs:
           grep -q "WinSW no verifica" "$RUNNER_TEMP/negativo-winsw.log" || { echo "::error::falló, pero no por la suma"; exit 1; }
           echo "OK: la suma rechazó el WinSW alterado"
 
-      # El mismo paquete con otra versión: solo hace falta un instalador «viejo» para probar la actualización
-      # encima (datos, CA, servicio y reglas intactos). Reutiliza el paquete ya construido: solo repite el bundle.
-      - name: Construir el instalador 0.0.1 (prueba de actualización)
+      # Instaladores de PRUEBA para la actualización por la tarea de SYSTEM: 0.0.1, 0.0.2 y una 0.0.3 que no arranca,
+      # con un par ed25519 efímero cuya pública sustituye a la embebida en el verificador. Va DESPUÉS de construir el
+      # instalador de la release y en otra carpeta (`$RUNNER_TEMP/fixtures`): el artefacto que se sube (`out/`) nunca
+      # lleva la clave de prueba.
+      - name: Construir los instaladores de prueba de la actualización (0.0.1, 0.0.2 y 0.0.3 rota)
         run: |
           dir="$(ls -d out/krakenos-*-win-x64 | head -n 1)"
-          node scripts/package-windows.mjs "$dir" --version 0.0.1 | tee installer-old-path.txt
+          node scripts/package/windows-update-fixtures.mjs "$dir" "$RUNNER_TEMP/fixtures"
+          # La clave de prueba no puede estar en el instalador que se sube ni en el paquete de la release.
+          pub="$(sed -n '2p' "$RUNNER_TEMP/fixtures/update-test-public.pem")"
+          test -n "$pub"
+          test "$(ls out/KrakenOS-Setup-*-x64.exe | wc -l)" -eq 1
+          if grep -rqF "$pub" out/KrakenOS-Setup-*-x64.exe; then
+            echo "::error::la clave pública de prueba aparece en el instalador que se sube"
+            exit 1
+          fi
+          echo "OK: la clave de prueba no está en out/KrakenOS-Setup-*-x64.exe"
 
       - name: Probar el instalador (en silencio)
         shell: pwsh
         run: |
           $setup = (Get-Content installer-path.txt | Select-Object -Last 1).Trim()
-          $old = (Get-Content installer-old-path.txt | Select-Object -Last 1).Trim()
-          ./scripts/installer-smoke-windows.ps1 -Setup $setup -OldSetup $old
+          $fx = Join-Path $env:RUNNER_TEMP 'fixtures'
+          ./scripts/installer-smoke-windows.ps1 -Setup $setup -OldSetup (Join-Path $fx 'KrakenOS-Setup-0.0.1-x64.exe') -Fixtures $fx
 
       - name: Subir el instalador
         uses: actions/upload-artifact@v7

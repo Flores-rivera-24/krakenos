@@ -1,6 +1,6 @@
 # Prueba del instalador de Windows en `windows-latest`: una función por fase; cada tarea añade la suya.
-# Uso: pwsh scripts/installer-smoke-windows.ps1 -Setup <KrakenOS-Setup-x64.exe> [-OldSetup <el de 0.0.1>]
-param([Parameter(Mandatory)][string]$Setup, [string]$OldSetup = '')
+# Uso: pwsh scripts/installer-smoke-windows.ps1 -Setup <KrakenOS-Setup-x64.exe> [-OldSetup <el de 0.0.1>] [-Fixtures <carpeta de windows-update-fixtures.mjs>]
+param([Parameter(Mandatory)][string]$Setup, [string]$OldSetup = '', [string]$Fixtures = '')
 $ErrorActionPreference = 'Stop'
 
 function Assert([bool]$Cond, [string]$Msg) {
@@ -573,7 +573,8 @@ function Get-Residuos([string[]]$Thumbs, [switch]$Conservar, [string[]]$Permitir
   }
   if (Test-Path (Join-Path $env:ProgramData 'KrakenOS-admin')) { $r.Add('carpeta KrakenOS-admin') }
   if (Test-Path $KrakenKey) { if ((Get-Item $KrakenKey).Property -contains 'AdminDir') { $r.Add('valor AdminDir en HKLM\SOFTWARE\KrakenOS') } }
-  foreach ($n in 'RenovarTLS', 'Actualizar', 'Recuperar') { if (Get-ScheduledTask -TaskPath '\KrakenOS\' -TaskName $n -ErrorAction SilentlyContinue) { $r.Add("tarea \KrakenOS\$n") } }
+  # Ninguna tarea bajo \KrakenOS\ (ni las del instalador ni las `AbrirVentana-*` que deja una actualización).
+  foreach ($t in @(Get-ScheduledTask -TaskPath '\KrakenOS\' -ErrorAction SilentlyContinue)) { $r.Add("tarea \KrakenOS\$($t.TaskName)") }
   if (Test-Path $UninstKey) { $r.Add('entrada de Agregar o quitar programas (HKLM\...\Uninstall\KrakenOS)') }
   if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).KrakenOS) { $r.Add('HKCU\...\Run\KrakenOS') }
   $dir = Join-Path $env:ProgramFiles 'KrakenOS'
@@ -814,6 +815,360 @@ function Phase-FinalUninstall {
   Assert-SinResiduos 'tras actualizar y desinstalar' @($thumb)
 }
 
+# Fase 9 (US-291b): actualizar por la tarea de SYSTEM, de punta a punta. El smoke hace de agente (deja la petición como
+# `WindowsUpdateRunner`: manifiesto firmado, `.exe`, `manifest-anterior` y la copia de la base) y arranca la tarea. Los
+# instaladores 0.0.1/0.0.2/0.0.3 y sus manifiestos son los de `windows-update-fixtures.mjs` (-Fixtures), firmados con una clave
+# de prueba que solo existe en esta carpeta; la 0.0.3 NO arranca (la vuelta atrás).
+function Get-AdminDir { Join-Path $env:ProgramData 'KrakenOS-admin' }
+
+function Get-EstadoUpd {
+  $f = Join-Path (Get-AdminDir) 'estado\actualizacion.json'
+  if (-not (Test-Path -LiteralPath $f)) { return $null }
+  try { Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { $null }
+}
+
+function Wait-EstadoUpd([scriptblock]$Cond, [int]$Segundos) {
+  $fin = (Get-Date).AddSeconds($Segundos)
+  while ((Get-Date) -lt $fin) {
+    $e = Get-EstadoUpd
+    if ($e -and (& $Cond $e)) { return $e }
+    Start-Sleep -Milliseconds 400
+  }
+  return $null
+}
+
+# Lo que ayuda a leer un run rojo: el estado, el log de la tarea y las tareas registradas.
+function Show-UpdateDiag {
+  Write-Host '--- diagnóstico de la actualización por la tarea'
+  $e = Get-EstadoUpd
+  if ($e) { Write-Host ('estado: ' + ($e | ConvertTo-Json -Depth 6 -Compress)) } else { Write-Host 'estado: (no hay actualizacion.json)' }
+  $log = Join-Path (Get-AdminDir) 'logs\actualizar.log'
+  if (Test-Path $log) { Write-Host '--- actualizar.log (últimas 80 líneas)'; Get-Content $log -Tail 80 | Out-Host }
+  Get-ScheduledTask -TaskPath '\KrakenOS\' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("tarea \KrakenOS\{0}: {1}" -f $_.TaskName, $_.State) }
+  Write-Host ('HKLM Version: ' + (Get-ItemProperty $KrakenKey -ErrorAction SilentlyContinue).Version)
+  Get-Service KrakenOS -ErrorAction SilentlyContinue | Out-Host
+  Show-InstallErrorLog
+}
+
+function AssertU([bool]$Cond, [string]$Msg) {
+  if (-not $Cond) { Show-UpdateDiag }
+  Assert $Cond $Msg
+}
+
+function Assert-Estable([string]$Version, [string]$Que) {
+  AssertU ((Get-ItemProperty $KrakenKey).Version -eq $Version) "${Que}: HKLM\SOFTWARE\KrakenOS\Version vale $Version"
+  AssertU ((Get-Service KrakenOS).Status -eq 'Running') "${Que}: el servicio KrakenOS está Running"
+  AssertU (Wait-Health (Get-PuertoDatos) 120) "${Que}: /health/ready da 200 (el agente está sano)"
+}
+
+# `better-sqlite3` y el `node.exe` de Program Files: la copia de la base (`backup()`) y la fila `marca-smoke`.
+function Initialize-ScriptBase {
+  $js = Join-Path $env:RUNNER_TEMP 'kr-base.cjs'
+  @'
+const { createRequire } = require('node:module');
+const fs = require('node:fs');
+const [, , app, modo, db, ...r] = process.argv;
+const Database = createRequire(app)('better-sqlite3');
+(async () => {
+  const d = new Database(db);
+  d.pragma('busy_timeout = 15000');
+  if (modo === 'leer') {
+    const f = d.prepare('SELECT value FROM "Setting" WHERE key = ?').get('marca-smoke');
+    console.log(f ? f.value : '');
+  } else if (modo === 'copia') {
+    const [destino, copia, viva] = r;
+    const ahora = new Date().toISOString();
+    d.prepare('INSERT INTO "Setting" (key, value, updatedAt) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('marca-smoke', copia, ahora);
+    fs.rmSync(destino, { force: true });
+    await d.backup(destino);
+    d.prepare('UPDATE "Setting" SET value = ? WHERE key = ?').run(viva, 'marca-smoke');
+  } else throw new Error('modo desconocido: ' + modo);
+  d.close();
+})().catch((e) => { console.error(e.message); process.exit(1); });
+'@ | Set-Content -LiteralPath $js -Encoding utf8
+  return $js
+}
+
+function Get-MarcaBase {
+  $dir = Join-Path $env:ProgramFiles 'KrakenOS'
+  $js = Initialize-ScriptBase
+  (& (Join-Path $dir 'node\node.exe') $js (Join-Path $dir 'app\agent\package.json') leer (Join-Path $env:ProgramData 'KrakenOS\prisma\dev.db') | Out-String).Trim()
+}
+
+# La petición de actualización a `$Rel`, como la deja `WindowsUpdateRunner`: `data\updates` con el manifiesto firmado, la
+# firma y el `.exe` de `$Rel`, `manifest-anterior` de `$Previa` (la versión instalada) y la copia de la base en
+# `prisma\dev.db.pre-update`, con una `marca-smoke` propia (la base viva pasa a otro valor). Devuelve la marca de la copia.
+function Set-Peticion([string]$Rel, [string]$Previa, [string]$ExeOrigen = '') {
+  $dir = Join-Path $env:ProgramFiles 'KrakenOS'
+  $datos = Join-Path $env:ProgramData 'KrakenOS'
+  $upd = Join-Path $datos 'data\updates'
+  New-Item -ItemType Directory -Force $upd | Out-Null
+  Get-ChildItem -LiteralPath $upd -Force | Remove-Item -Recurse -Force
+  $relDir = Join-Path $Fixtures "rel-$Rel"
+  $exe = "KrakenOS-Setup-$Rel-x64.exe"
+  Copy-Item (Join-Path $relDir 'manifest.json') $upd
+  Copy-Item (Join-Path $relDir 'manifest.json.sig') $upd
+  Copy-Item $(if ($ExeOrigen) { $ExeOrigen } else { Join-Path $relDir $exe }) (Join-Path $upd $exe)
+  Copy-Item (Join-Path $Fixtures "rel-$Previa\manifest.json") (Join-Path $upd 'manifest-anterior.json')
+  Copy-Item (Join-Path $Fixtures "rel-$Previa\manifest.json.sig") (Join-Path $upd 'manifest-anterior.json.sig')
+  $copia = [guid]::NewGuid().ToString()
+  $viva = [guid]::NewGuid().ToString()
+  $js = Initialize-ScriptBase
+  & (Join-Path $dir 'node\node.exe') $js (Join-Path $dir 'app\agent\package.json') copia (Join-Path $datos 'prisma\dev.db') (Join-Path $datos 'prisma\dev.db.pre-update') $copia $viva
+  AssertU ($LASTEXITCODE -eq 0) 'la copia de la base con backup() de better-sqlite3 (node de Program Files) sale con 0'
+  AssertU (Test-Path (Join-Path $datos 'prisma\dev.db.pre-update')) 'existe prisma\dev.db.pre-update'
+  return $copia
+}
+
+function Start-Tarea([string]$Nombre) {
+  $o = & schtasks.exe /Run /TN "\KrakenOS\$Nombre" 2>&1 | Out-String
+  AssertU ($LASTEXITCODE -eq 0) "schtasks /Run /TN \KrakenOS\$Nombre (como administrador) sale con 0: $($o.Trim())"
+}
+
+# Lanza `Actualizar` y espera el estado `done` NUEVO (otro `startedAt` que el de antes).
+function Invoke-Actualizar([int]$Segundos, [string]$Que) {
+  $antes = (Get-EstadoUpd).startedAt
+  $t = Measure-Command {
+    Start-Tarea 'Actualizar'
+    $script:EstadoFinal = Wait-EstadoUpd { param($e) $e.startedAt -ne $antes -and $e.phase -eq 'done' } $Segundos
+  }
+  Write-Host ("{0}: {1:N0} s hasta el estado done" -f $Que, $t.TotalSeconds)
+  AssertU ($null -ne $script:EstadoFinal) "${Que}: la tarea llegó a un estado done en $Segundos s"
+  return $script:EstadoFinal
+}
+
+function Assert-Rechazo($E, [string]$Codigo, [string]$Que) {
+  AssertU ($E.result.ok -eq $false) "${Que}: el resultado es ok:false"
+  AssertU (@($E.result.steps | Where-Object { $_.code -eq $Codigo }).Count -ge 1) "${Que}: el código es $Codigo (pasos: $(($E.result.steps | ConvertTo-Json -Compress -Depth 4)))"
+  Assert-Estable '0.0.2' $Que
+}
+
+# Un usuario local sin privilegios (patrón de Phase-Token): `schtasks /Run` y `/Change` sobre `Actualizar` dan acceso denegado.
+function Test-SondaUsuarioSinPrivilegios {
+  $nombre = 'krsmokeu'
+  $clave = [guid]::NewGuid().ToString('N') + 'aA1!'
+  $pw = ConvertTo-SecureString $clave -AsPlainText -Force
+  $salida = Join-Path $env:RUNNER_TEMP 'krsmokeu-out'
+  Remove-LocalUser -Name $nombre -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force -Path $salida | Out-Null
+  try {
+    New-LocalUser -Name $nombre -Password $pw -PasswordNeverExpires | Out-Null
+    & icacls $salida /grant "${nombre}:(OI)(CI)(M)" | Out-Null
+    $script = Join-Path $salida 'prueba.ps1'
+    @'
+$ErrorActionPreference = 'Continue'
+$r = @()
+$o = & schtasks.exe /Run /TN '\KrakenOS\Actualizar' 2>&1 | Out-String
+$r += 'RUN:' + $LASTEXITCODE + ':' + (($o -replace '\s+', ' ').Trim())
+$o = & schtasks.exe /Change /TN '\KrakenOS\Actualizar' /DISABLE 2>&1 | Out-String
+$r += 'CHANGE:' + $LASTEXITCODE + ':' + (($o -replace '\s+', ' ').Trim())
+$r | Set-Content -LiteralPath '__SALIDA__\resultado.txt'
+'@.Replace('__SALIDA__', $salida) | Set-Content -LiteralPath $script
+    & icacls $script /grant "${nombre}:(R)" | Out-Null
+    $cred = [pscredential]::new(".\$nombre", $pw)
+    $p = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+      -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script `
+      -Credential $cred -WorkingDirectory "$env:SystemRoot\System32" -LoadUserProfile -Wait -PassThru -WindowStyle Hidden
+    Write-Host "proceso del usuario sin privilegios: exit $($p.ExitCode)"
+    $res = Join-Path $salida 'resultado.txt'
+    AssertU (Test-Path $res) 'el proceso del usuario sin privilegios llegó a ejecutarse y dejó su resultado'
+    $lineas = @(Get-Content $res)
+    $lineas | ForEach-Object { Write-Host "  $_" }
+    $denegado = '(?i)denied|denegad|0x80070005'
+    $run = $lineas | Where-Object { $_ -like 'RUN:*' }
+    $chg = $lineas | Where-Object { $_ -like 'CHANGE:*' }
+    AssertU ($run -notmatch '^RUN:0:' -and $run -match $denegado) "un usuario sin privilegios NO puede ejecutar \KrakenOS\Actualizar (schtasks /Run: acceso denegado): $run"
+    AssertU ($chg -notmatch '^CHANGE:0:' -and $chg -match $denegado) "un usuario sin privilegios NO puede modificar \KrakenOS\Actualizar (schtasks /Change: acceso denegado): $chg"
+    AssertU ((Get-ScheduledTask -TaskPath '\KrakenOS\' -TaskName 'Actualizar').State -ne 'Disabled') 'la tarea Actualizar sigue habilitada tras el intento del usuario'
+  } finally {
+    Remove-LocalUser -Name $nombre -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $salida -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# El servicio (NT SERVICE\KrakenOS) SÍ puede arrancar la tarea: su XML pasa a ejecutar `schtasks /Run` y, sin petición, la
+# tarea deja «sin petición» en su log. Después se repone el XML exacto.
+function Test-SondaComoServicio {
+  $dir = Join-Path $env:ProgramFiles 'KrakenOS'
+  $xml = Join-Path $dir 'service\KrakenOS-service.xml'
+  $log = Join-Path (Get-AdminDir) 'logs\actualizar.log'
+  $contar = { if (Test-Path $log) { ([regex]::Matches((Get-Content $log -Raw), 'sin petición')).Count } else { 0 } }
+  $antes = & $contar
+  $original = [IO.File]::ReadAllBytes($xml)
+  Stop-Service KrakenOS
+  try {
+    $txt = [Text.Encoding]::UTF8.GetString($original)
+    $txt = [regex]::Replace($txt, '<executable>.*?</executable>', '<executable>%SystemRoot%\System32\schtasks.exe</executable>')
+    $txt = [regex]::Replace($txt, '<arguments>.*?</arguments>', '<arguments>/Run /TN \KrakenOS\Actualizar</arguments>')
+    [IO.File]::WriteAllText($xml, $txt, (New-Object Text.UTF8Encoding($false)))
+    # Arranca, ejecuta schtasks y termina: Start-Service puede quejarse de que el servicio paró solo.
+    try { Start-Service KrakenOS } catch { Write-Host "  (Start-Service con el XML de prueba: $($_.Exception.Message))" }
+    $visto = $false
+    for ($i = 0; $i -lt 60 -and -not $visto; $i++) { if ((& $contar) -gt $antes) { $visto = $true } else { Start-Sleep -Seconds 1 } }
+  } finally {
+    Stop-Service KrakenOS -ErrorAction SilentlyContinue
+    [IO.File]::WriteAllBytes($xml, $original)
+    Start-Service KrakenOS
+  }
+  AssertU $visto 'el servicio, con su cuenta virtual, arrancó \KrakenOS\Actualizar (aparece «sin petición» en logs\actualizar.log)'
+  AssertU ((Get-Service KrakenOS).Status -eq 'Running') 'repuesto el XML, el servicio KrakenOS está Running'
+  AssertU (Wait-Health (Get-PuertoDatos) 120) 'repuesto el XML, /health/ready da 200'
+  AssertU (([IO.File]::ReadAllBytes($xml)).Length -eq $original.Length) 'el XML del servicio quedó como estaba'
+}
+
+function Phase-UpdateViaTask {
+  Write-Host "== Phase-UpdateViaTask"
+  if (-not $Fixtures) { Write-Host '  sin -Fixtures: se omite la actualización por la tarea'; return }
+  $dir = Join-Path $env:ProgramFiles 'KrakenOS'
+  $datos = Join-Path $env:ProgramData 'KrakenOS'
+  $admin = Get-AdminDir
+  Assert (-not (Test-Path $dir) -and -not (Test-Path $datos) -and -not (Test-Path $admin)) 'precondición: máquina limpia (la fase anterior purgó todo)'
+  foreach ($v in '0.0.1', '0.0.2', '0.0.3') {
+    foreach ($f in "KrakenOS-Setup-$v-x64.exe", 'manifest.json', 'manifest.json.sig') {
+      Assert (Test-Path (Join-Path $Fixtures "rel-$v\$f")) "precondición: existe rel-$v\$f en -Fixtures"
+    }
+  }
+
+  # 1. Instalar la 0.0.1 de prueba.
+  $p = Start-Process -FilePath (Join-Path $Fixtures 'KrakenOS-Setup-0.0.1-x64.exe') -ArgumentList '/S' -Wait -PassThru
+  if ($p.ExitCode -ne 0) { Show-InstallErrorLog }
+  Assert ($p.ExitCode -eq 0) 'instalar la 0.0.1 de prueba con /S sale con 0'
+  AssertU (Wait-Health (Get-PuertoDatos) 120) 'el agente 0.0.1 de prueba arranca'
+  Set-Marcas
+  $marcas = Get-Marcas
+  $thumb = (Get-ItemProperty $KrakenKey).CaThumbprint
+  $nombres = @(Get-ScheduledTask -TaskPath '\KrakenOS\' | ForEach-Object TaskName | Sort-Object)
+  AssertU (($nombres -join ',') -eq 'Actualizar,Recuperar,RenovarTLS') "hay tres tareas en \KrakenOS\ (hay: $($nombres -join ', '))"
+  AssertU (Test-Path (Join-Path $admin 'instaladores\KrakenOS-Setup-0.0.1-x64.exe')) 'KrakenOS-admin\instaladores guarda el instalador de la 0.0.1'
+  $sch = New-Object -ComObject Schedule.Service; $sch.Connect()
+  $sddl = $sch.GetFolder('\KrakenOS').GetTask('Actualizar').GetSecurityDescriptor(4)
+  Write-Host "SDDL de \KrakenOS\Actualizar: $sddl"
+  $sid = (New-Object System.Security.Principal.NTAccount('NT SERVICE\KrakenOS')).Translate([System.Security.Principal.SecurityIdentifier]).Value
+  AssertU ($sddl -match [regex]::Escape($sid)) "el SDDL de Actualizar lleva la ACE del SID del servicio ($sid)"
+
+  # 2. Quién puede arrancar la tarea.
+  Test-SondaUsuarioSinPrivilegios
+  Test-SondaComoServicio
+
+  # 3. La ventana de escritorio: si sobrevive 5 s en el runner, la actualización la cierra (el instalador) y, con la tarea
+  # `AbrirVentana-*` del usuario, vuelve a abrirla. Sin escritorio en el runner, se dice y no se falla.
+  $ventana = $null
+  $exeV = Join-Path $dir 'krakenos-window.exe'
+  try {
+    if (Test-Path $exeV) {
+      $ventana = Start-Process -FilePath $exeV -PassThru
+      Start-Sleep -Seconds 5
+      $ventana.Refresh()
+      if ($ventana.HasExited) { $ventana = $null }
+    }
+  } catch { Write-Host "  (no se pudo lanzar la ventana: $($_.Exception.Message))"; $ventana = $null }
+  if ($ventana) { Write-Host "  la ventana krakenos-window.exe sigue viva (pid $($ventana.Id)): la actualización tiene que cerrarla" }
+  else { Write-Host '  no se pudo probar la ventana en el runner (krakenos-window.exe no se queda viva): queda para la verificación con el dueño' }
+
+  # 4. Actualizar a la 0.0.2 por la tarea. Que la tarea llegue a `done` con ok:true prueba además que el instalador, que
+  # re-registra las tareas con la suya EN MARCHA, no la mata.
+  $null = Set-Peticion '0.0.2' '0.0.1'
+  $e = Invoke-Actualizar 360 'actualizar a la 0.0.2'
+  AssertU ($e.result.ok -eq $true) "la actualización a la 0.0.2 termina con ok:true (resultado: $($e.result | ConvertTo-Json -Compress -Depth 5))"
+  Assert-Estable '0.0.2' 'tras actualizar a la 0.0.2'
+  Assert-MarcasIguales $marcas 'tras actualizar por la tarea'
+  $nombres = @(Get-ScheduledTask -TaskPath '\KrakenOS\' | Where-Object { $_.TaskName -notlike 'AbrirVentana-*' } | ForEach-Object TaskName | Sort-Object)
+  AssertU (($nombres -join ',') -eq 'Actualizar,Recuperar,RenovarTLS') "siguen las tres tareas tras actualizar (hay: $($nombres -join ', '))"
+  foreach ($v in '0.0.1', '0.0.2') { AssertU (Test-Path (Join-Path $admin "instaladores\KrakenOS-Setup-$v-x64.exe")) "instaladores conserva el de la $v" }
+  AssertU ((Get-ItemProperty $UninstKey).DisplayVersion -eq '0.0.2') 'Agregar o quitar programas dice 0.0.2'
+  if ($ventana) {
+    AssertU (-not (Get-Process -Id $ventana.Id -ErrorAction SilentlyContinue)) 'la actualización cerró la ventana que estaba abierta'
+    $yo = @("$env:USERDOMAIN\$env:USERNAME", $env:USERNAME)
+    $tareasV = @(Get-ScheduledTask -TaskPath '\KrakenOS\' | Where-Object { $_.TaskName -like 'AbrirVentana-*' })
+    $buenas = @($tareasV | Where-Object {
+        $a = $_.Actions | Select-Object -First 1
+        ($yo -contains $_.Principal.UserId) -and ($a.Execute.Trim('"') -ieq (Join-Path $dir 'krakenos-window.exe')) -and [string]::IsNullOrWhiteSpace($a.Arguments)
+      })
+    AssertU ($buenas.Count -ge 1) "existe una tarea \KrakenOS\AbrirVentana-* del usuario que la lanzó ($($yo -join ' o ')) que abre krakenos-window.exe sin argumentos (hay: $(($tareasV | ForEach-Object { '{0} -> {1}' -f $_.Principal.UserId, ($_.Actions | Select-Object -First 1).Execute }) -join '; '))"
+    $nueva = $null
+    for ($i = 0; $i -lt 45 -and -not $nueva; $i++) {
+      $nueva = Get-Process -Name 'krakenos-window' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $ventana.Id } | Select-Object -First 1
+      if (-not $nueva) { Start-Sleep -Seconds 1 }
+    }
+    if ($nueva) { Write-Host "  la ventana reapareció tras actualizar (pid $($nueva.Id))" }
+    else { Write-Host '  no se pudo probar que la ventana reaparece en el runner (la tarea existe, pero no hay escritorio donde abrirla)' }
+  }
+
+  # 5. Negativos: nada se instala y el estado lo dice. Cada uno deja la 0.0.2 intacta.
+  $null = Set-Peticion '0.0.1' '0.0.2'
+  $e = Invoke-Actualizar 180 'negativo: bajar a la 0.0.1 (manifiesto firmado más viejo)'
+  Assert-Rechazo $e 'BAD_PACKAGE' 'bajar de versión (0.0.1 firmada sobre la 0.0.2)'
+
+  $alterado = Join-Path $env:RUNNER_TEMP 'kr-exe-alterado'
+  New-Item -ItemType Directory -Force $alterado | Out-Null
+  $exeA = Join-Path $alterado 'KrakenOS-Setup-0.0.3-x64.exe'
+  Copy-Item (Join-Path $Fixtures 'rel-0.0.3\KrakenOS-Setup-0.0.3-x64.exe') $exeA -Force
+  $fsA = [IO.File]::Open($exeA, 'Open', 'ReadWrite')
+  try { $null = $fsA.Seek(4096, 'Begin'); $b = $fsA.ReadByte(); $null = $fsA.Seek(4096, 'Begin'); $fsA.WriteByte([byte]($b -bxor 0xFF)) } finally { $fsA.Dispose() }
+  $null = Set-Peticion '0.0.3' '0.0.2' $exeA
+  $e = Invoke-Actualizar 180 'negativo: .exe con un byte cambiado'
+  Assert-Rechazo $e 'BAD_PACKAGE' 'el .exe con un byte cambiado (la suma no cuadra con el manifiesto firmado)'
+  Remove-Item $alterado -Recurse -Force -ErrorAction SilentlyContinue
+
+  # `data\updates` como junction a otra carpeta que lleva una petición válida: SYSTEM no sigue enlaces.
+  $null = Set-Peticion '0.0.3' '0.0.2'
+  $upd = Join-Path $datos 'data\updates'
+  $otra = Join-Path $env:RUNNER_TEMP 'kr-peticion-ajena'
+  Remove-Item $otra -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force $otra | Out-Null
+  Get-ChildItem -LiteralPath $upd -Force | Move-Item -Destination $otra
+  & cmd.exe /c rmdir "$upd" | Out-Null
+  New-Item -ItemType Junction -Path $upd -Target $otra | Out-Null
+  AssertU ((Get-Item $upd).LinkType -eq 'Junction') 'precondición: data\updates es una junction'
+  $e = Invoke-Actualizar 180 'negativo: data\updates como junction'
+  Assert-Rechazo $e 'INSTALL_REFUSED' 'data\updates como junction (SYSTEM no sigue enlaces)'
+  AssertU (-not (Test-Path (Join-Path $otra 'installed.marker'))) 'la carpeta de destino de la junction sigue intacta'
+  & cmd.exe /c rmdir "$upd" | Out-Null
+  New-Item -ItemType Directory -Force $upd | Out-Null
+  Remove-Item $otra -Recurse -Force -ErrorAction SilentlyContinue
+
+  # 6. La 0.0.3 no arranca: vuelta atrás, con la base de la copia.
+  $marcaCopia = Set-Peticion '0.0.3' '0.0.2'
+  $e = Invoke-Actualizar 600 'actualizar a la 0.0.3 rota'
+  AssertU ($e.result.rolledBack -eq $true) "la 0.0.3 rota se revierte (rolledBack:true; resultado: $($e.result | ConvertTo-Json -Compress -Depth 5))"
+  AssertU ($e.result.ok -eq $false) 'la actualización a la 0.0.3 rota no es ok'
+  Assert-Estable '0.0.2' 'tras revertir la 0.0.3 rota'
+  AssertU ((Get-MarcaBase) -eq $marcaCopia) 'la base restaurada trae la marca-smoke de la copia guardada antes de actualizar'
+  AssertU (@(Get-ChildItem (Join-Path $datos 'prisma') -Filter 'dev.db.antes-de-revertir-*' -Force).Count -ge 1) 'la base de la 0.0.3 se apartó en prisma\dev.db.antes-de-revertir-*'
+  Assert-MarcasIguales $marcas 'tras revertir la 0.0.3'
+
+  # 7. Un corte a mitad de la instalación: se mata el node de la tarea y el instalador, y `Recuperar` lo deja como estaba.
+  $marcaCopia = Set-Peticion '0.0.3' '0.0.2'
+  $antes = (Get-EstadoUpd).startedAt
+  Start-Tarea 'Actualizar'
+  $inst = Wait-EstadoUpd { param($e) $e.startedAt -ne $antes -and $e.phase -eq 'installing' } 300
+  AssertU ($null -ne $inst) 'la tarea llegó a la fase installing'
+  $bin = Join-Path $admin 'bin'
+  $trabajo = Join-Path $admin 'actualizacion'
+  $vivos = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -like "$bin\node-*.exe" -or $_.ExecutablePath -like "$trabajo\*" -or $_.Name -like 'KrakenOS-Setup-*') })
+  Write-Host ("  procesos a matar: " + (($vivos | ForEach-Object { "$($_.Name)#$($_.ProcessId)" }) -join ', '))
+  AssertU ($vivos.Count -ge 1) 'hay un node de KrakenOS-admin\bin o el instalador vivos que matar'
+  foreach ($v in ($vivos | Sort-Object { $_.Name -notlike 'node-*' })) { & taskkill.exe /T /F /PID $v.ProcessId 2>&1 | Out-Null }
+  Start-Sleep -Seconds 3
+  AssertU (@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -like "$bin\node-*.exe" }).Count -eq 0) 'el corte mató el node de la tarea'
+  AssertU ((Get-EstadoUpd).phase -eq 'installing') 'tras el corte el estado quedó en installing (a medias)'
+  Start-Tarea 'Recuperar'
+  $e = Wait-EstadoUpd { param($e) $e.startedAt -eq $inst.startedAt -and $e.phase -eq 'done' } 600
+  AssertU ($null -ne $e) 'Recuperar llevó el estado interrumpido a done en 600 s'
+  AssertU ($e.result.rolledBack -eq $true) "Recuperar revirtió la actualización cortada (resultado: $($e.result | ConvertTo-Json -Compress -Depth 5))"
+  Assert-Estable '0.0.2' 'tras recuperar el corte'
+  AssertU ((Get-MarcaBase) -eq $marcaCopia) 'tras recuperar el corte, la base trae la marca-smoke de la copia de esa petición'
+  Assert-MarcasIguales $marcas 'tras recuperar el corte'
+
+  # 8. Desinstalar y no dejar nada: ni KrakenOS-admin, ni AdminDir, ni una sola tarea bajo \KrakenOS\.
+  Get-Process -Name 'krakenos-window' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  $p = Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S /PURGEDATA' -Wait -PassThru
+  Assert ($p.ExitCode -eq 0) 'uninstall.exe /S /PURGEDATA sobre la instalación actualizada por la tarea sale con 0'
+  Assert (Wait-Desinstalador $dir 180) 'el desinstalador termina y Program Files\KrakenOS desaparece'
+  Assert (-not (Test-Path $admin)) '/PURGEDATA borra %ProgramData%\KrakenOS-admin'
+  Assert-SinResiduos 'tras actualizar por la tarea y desinstalar' @($thumb)
+}
+
 Test-SelectSafeLines
 Phase-RejectOutsideProgramFiles
 Set-ActiveNetworkPublic
@@ -826,4 +1181,5 @@ Phase-Token
 Phase-Uninstall
 Phase-Upgrade
 Phase-FinalUninstall
+Phase-UpdateViaTask
 Write-Host 'Todas las fases en verde'
