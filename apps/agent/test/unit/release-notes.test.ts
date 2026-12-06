@@ -165,7 +165,8 @@ describe('buildNotes', () => {
     expect(fila).toMatch(/Windows.*servicio/);
     expect(fila).toMatch(/sin firmar/);
     expect(md).toContain('docs/install-windows.md');
-    expect(md).toContain('Windows: se actualiza a mano');
+    expect(md).toContain('Windows: desde la 0.3.0 se actualiza desde la app');
+    expect(md).toContain('Si tienes la 0.2.0, instala la 0.3.0 a mano una vez');
     expect(md).not.toMatch(/actualizaci[oó]n autom[aá]tica/i);
   });
   it('lleva la verificación (la suma no es una firma) y las guías de actualización', () => {
