@@ -994,8 +994,9 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/release/notes.mjs "$GITHUB_REF_NAME" "$VERSION" release > "$RUNNER_TEMP/notes.md"
 
-      # Procedencia SLSA: `gh attestation verify <archivo> --repo <repo>` prueba que lo construyó esta CI desde
-      # este tag (el proyecto no firma código). Cubre los seis archivos y sus SBOM. ⚠️ En un repo público la
+      # Procedencia SLSA: `gh attestation verify <archivo> --repo <repo> --signer-workflow <repo>/.github/workflows/ci.yml
+      # --source-ref refs/tags/v<versión>` prueba que lo firmó este workflow al construir ese tag (con solo `--repo`
+      # vale cualquier workflow del repo; el proyecto no firma código). Cubre los seis archivos y sus SBOM. ⚠️ En un repo público la
       # atestación va al log público de Sigstore y es permanente: por eso solo corre aquí y NO en el ensayo.
       - name: Atestiguar la procedencia
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

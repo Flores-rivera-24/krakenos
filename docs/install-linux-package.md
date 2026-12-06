@@ -51,12 +51,13 @@ Además de la suma, cada archivo de la release lleva una atestación de proceden
 público de Sigstore. Con la [CLI de GitHub](https://cli.github.com/) (`gh`) puedes comprobarla:
 
 ```bash
-gh attestation verify krakenos_<versión>_amd64.deb --repo Flores-rivera-24/krakenos
+gh attestation verify krakenos_<versión>_amd64.deb --repo Flores-rivera-24/krakenos --signer-workflow Flores-rivera-24/krakenos/.github/workflows/ci.yml --source-ref refs/tags/v<versión>
 ```
 
-Si sale `Verification succeeded`, el archivo lo construyó la integración continua de este repositorio desde
-el tag de esa versión, y no se tocó después. A diferencia de `SHA256SUMS`, no depende de quién controle la
-página de versiones. Junto a cada archivo se adjunta su inventario de componentes (SBOM, formato SPDX) como
+Si sale `Verification succeeded`, el archivo lo firmó el workflow `ci.yml` de este repositorio al construir el
+tag `v<versión>`, y no se tocó después. Sin `--signer-workflow` ni `--source-ref`, `gh` solo comprueba que lo
+firmó algún workflow del repositorio, así que conviene pasarlos. A diferencia de `SHA256SUMS`, no depende de quién
+controle la página de versiones. Junto a cada archivo se adjunta su inventario de componentes (SBOM, formato SPDX) como
 `krakenos_<versión>_amd64.deb.spdx.json`, y también está atestiguado.
 
 Solo vale a partir de la próxima versión publicada: la v0.2.0 no trae atestaciones ni SBOM.
