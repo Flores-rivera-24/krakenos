@@ -2,23 +2,22 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   lstatSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolvePaths } from '../../src/config/paths.js';
 import { removeSetupTokenFile, writeSetupTokenFile } from '../../src/modules/setup/setup-token.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 const posix = process.platform === 'win32' ? it.skip : it;
 const dirs: string[] = [];
 function tmp(): string {
-  const d = mkdtempSync(join(tmpdir(), 'krakenos-setup-token-'));
+  const d = tmpDir('krakenos-setup-token-');
   dirs.push(d);
   return join(d, 'setup-token');
 }

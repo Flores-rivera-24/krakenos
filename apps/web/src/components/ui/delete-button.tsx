@@ -2,6 +2,7 @@ import { Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import { useT } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 
 interface Props {
   /** Acción de borrado. La fila puede desmontarse al recargar la lista tras resolver. */
@@ -91,7 +92,7 @@ export function DeleteButton({
   const handle = async () => {
     if (pending) return;
     setPending(true);
-    setArmado(false);
+    desarmar(); // devuelve el foco al botón principal si estaba en «Confirmar»
     try {
       await onDelete();
     } finally {
@@ -142,15 +143,19 @@ export function DeleteButton({
       type="button"
       variant={variant}
       size="sm"
-      disabled={pending || disabled}
+      disabled={disabled}
+      // `aria-disabled` y no `disabled` mientras está pendiente: deshabilitar con el foco encima lo
+      // suelta y cae en <body>. `handle` ya ignora los clics mientras `pending`.
+      aria-disabled={pending}
       aria-busy={pending}
       aria-label={rest['aria-label']}
       onClick={(e) => {
         e.stopPropagation();
+        if (pending) return;
         if (skipConfirm) void handle();
         else setArmado(true);
       }}
-      className={className}
+      className={cn('aria-disabled:pointer-events-none aria-disabled:opacity-50', className)}
     >
       {pending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
       {children}

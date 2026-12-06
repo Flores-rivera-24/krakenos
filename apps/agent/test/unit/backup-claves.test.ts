@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
@@ -8,6 +7,7 @@ import { decryptArchiveAsync } from '../../src/system/backup.js';
 import { BackupService } from '../../src/system/backup.service.js';
 import { keyFilePaths } from '../../src/system/key-paths.js';
 import { applyStagedRestore, stageRestoreFromFileAsync } from '../../src/system/restore.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * D1: las claves viven donde las configura el entorno (en Docker, `/data/keys`), no
@@ -43,7 +43,7 @@ describe('copia y restore de claves en rutas del entorno (D1)', () => {
   });
 
   it('guarda y restaura byte a byte las claves en rutas distintas de ./keys', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'krakenos-claves-'));
+    const root = tmpDir('krakenos-claves-');
     const origen = join(root, 'volumen-a', 'keys');
     mkdirSync(origen, { recursive: true });
     const bytes = {
@@ -99,7 +99,7 @@ describe('copia y restore de claves en rutas del entorno (D1)', () => {
   });
 
   it('regresión: una copia con la disposición clásica (keys/ relativo) sigue restaurando', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'krakenos-claves-'));
+    const root = tmpDir('krakenos-claves-');
     const keysDir = join(root, 'keys');
     mkdirSync(keysDir);
     writeFileSync(join(keysDir, 'secretbox.key'), 'CLAVE');

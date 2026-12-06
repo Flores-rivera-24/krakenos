@@ -293,7 +293,7 @@ function TrafficPageBody() {
             </p>
           ) : (
             <ResponsiveContainer width="100%" height={280}>
-              <AreaChart data={data}>
+              <AreaChart accessibilityLayer={false} data={data}>
                 <defs>
                   <linearGradient id="rx" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor={TRAFFIC_CHART_COLORS.rx} stopOpacity={0.6} />
@@ -313,7 +313,7 @@ function TrafficPageBody() {
                 <YAxis stroke={TRAFFIC_CHART_COLORS.axis} fontSize={11} width={40} />
                 <Tooltip
                   contentStyle={TOOLTIP_STYLE}
-                  formatter={(v: number) => `${formatFixed(v, 1)} Mbps`}
+                  formatter={(v) => `${formatFixed(Number(v), 1)} Mbps`}
                 />
                 <Area
                   type="monotone"
@@ -381,7 +381,7 @@ function TrafficPageBody() {
             </p>
           ) : (
             <ResponsiveContainer width="100%" height={240}>
-              <AreaChart data={history}>
+              <AreaChart accessibilityLayer={false} data={history}>
                 <defs>
                   <linearGradient id="hrx" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor={TRAFFIC_CHART_COLORS.rx} stopOpacity={0.6} />
@@ -401,7 +401,7 @@ function TrafficPageBody() {
                 <YAxis stroke={TRAFFIC_CHART_COLORS.axis} fontSize={11} width={40} />
                 <Tooltip
                   contentStyle={TOOLTIP_STYLE}
-                  formatter={(v: number) => `${formatFixed(v, 1)} Mbps`}
+                  formatter={(v) => `${formatFixed(Number(v), 1)} Mbps`}
                 />
                 <Area
                   type="monotone"

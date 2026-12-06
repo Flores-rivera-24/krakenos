@@ -1,9 +1,9 @@
-import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PRISMA5_DB, PRISMA5_DIR, leerOraculo } from '../helpers/prisma5-fixture.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * US-276 — la fixture escrita por Prisma 5 es lo que prueba que una instalación REAL
@@ -19,7 +19,7 @@ describe('fixture de Prisma 5 (US-276)', () => {
   beforeEach(() => {
     // Copia: abrir un fichero con better-sqlite3 puede dejar `-wal`/`-shm` al lado y
     // la fixture versionada no se toca nunca.
-    tmp = mkdtempSync(join(tmpdir(), 'kr-fixture-p5-'));
+    tmp = tmpDir('kr-fixture-p5-');
     dbFile = join(tmp, 'p5.db');
     copyFileSync(PRISMA5_DB, dbFile);
   });

@@ -4,8 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cerrarDispatcherLan, _resetCacheLan } from '../../src/net/lan-tls.js';
@@ -19,6 +18,7 @@ import {
   type PackageTransport,
 } from '../../src/system/package-update.js';
 import { orchestrateUpdate, PACKAGE_STEPS } from '../../src/system/update-orchestrator.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 const REPO = 'dueno/krakenos';
 const BASE = `https://github.com/${REPO}/releases/download/v0.3.0`;
@@ -60,7 +60,7 @@ let urls: string[];
 let calls: string[][];
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'pkgupd-'));
+  dir = tmpDir('pkgupd-');
   urls = [];
   calls = [];
 });
@@ -510,7 +510,7 @@ describe('healthcheck contra el HTTPS del paquete (certificado que Node no conoc
   let server: ReturnType<typeof createHttpsServer>;
   let port = 0;
   beforeAll(async () => {
-    tdir = await mkdtemp(join(tmpdir(), 'pkgupd-tls-'));
+    tdir = tmpDir('pkgupd-tls-');
     const key = join(tdir, 'k.pem');
     const cert = join(tdir, 'c.pem');
     execFileSync(

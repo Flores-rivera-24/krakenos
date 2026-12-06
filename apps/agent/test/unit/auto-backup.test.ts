@@ -1,12 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +9,7 @@ import {
   generateBackupPassphrase,
 } from '../../src/modules/system/auto-backup.service.js';
 import type { BackupService } from '../../src/system/backup.service.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Copias de seguridad automáticas (US-233 / AUD3-21).
@@ -68,7 +61,7 @@ function plantarCopia(backupDir: string, name: string, mtime: Date): void {
 // `now` es fijo, pero `stale` mide contra el mtime REAL de los ficheros: usa `plantarCopia`.
 function make(opts: { rows?: Record<string, string>; onCreate?: () => void; now?: Date } = {}) {
   const rows = opts.rows ?? {};
-  const backupDir = join(mkdtempSync(join(tmpdir(), 'krakenos-auto-')), 'backups');
+  const backupDir = join(tmpDir('krakenos-auto-'), 'backups');
   const warn = vi.fn();
   const service = new AutoBackupService({
     prisma: fakePrisma(rows),
@@ -204,7 +197,7 @@ describe('AutoBackupService', () => {
     // Con fechas absolutas el test caducaba: pasaba mientras el calendario iba por
     // detrás de ellas y empezaba a fallar solo al alcanzarlas (2026-07-30).
     let now = new Date(Date.now());
-    const backupDir = join(mkdtempSync(join(tmpdir(), 'krakenos-auto-')), 'backups');
+    const backupDir = join(tmpDir('krakenos-auto-'), 'backups');
     const service = new AutoBackupService({
       prisma: fakePrisma({ autoBackupFrequency: 'daily' }),
       secretbox: createSecretbox(generateSecretboxKey()),
@@ -250,7 +243,7 @@ describe('AutoBackupService', () => {
   });
 
   it('en semanal el margen es más ancho que en diaria', async () => {
-    const backupDir = join(mkdtempSync(join(tmpdir(), 'krakenos-auto-')), 'backups');
+    const backupDir = join(tmpDir('krakenos-auto-'), 'backups');
     // Referido al reloj real por lo mismo que el test de arriba: la edad se mide
     // contra el mtime del fichero, que lo pone el sistema de archivos.
     let now = new Date(Date.now());
@@ -306,7 +299,7 @@ describe('AutoBackupService — directorio por defecto (D1)', () => {
   });
 
   it('sin `backupDir` explícito usa `env.backupDir` (BACKUP_DIR, el volumen en Docker)', async () => {
-    const volumen = join(mkdtempSync(join(tmpdir(), 'krakenos-vol-')), 'backups');
+    const volumen = join(tmpDir('krakenos-vol-'), 'backups');
     vi.stubEnv('BACKUP_DIR', volumen);
     vi.resetModules();
     const { AutoBackupService: Servicio } =

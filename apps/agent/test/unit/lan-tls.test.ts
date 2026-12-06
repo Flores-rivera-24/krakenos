@@ -2,10 +2,8 @@ import { readFileSync } from 'node:fs';
 import { createServer as createHttpsServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   _resetCacheLan,
   cerrarDispatcherLan,
@@ -13,6 +11,16 @@ import {
   initConTlsDeLan,
 } from '../../src/net/lan-tls.js';
 import { safeFetch } from '../../src/net/egress.js';
+import { tmpDir } from '../helpers/tmp.js';
+
+// Sin DNS real (ver «Tests y CI»): `.invalid` no resuelve, el resto va a una IP pública fija.
+vi.mock('node:dns/promises', () => ({
+  lookup: vi.fn((host: string) =>
+    host.endsWith('.invalid')
+      ? Promise.reject(Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }))
+      : Promise.resolve([{ address: '93.184.216.34', family: 4 }]),
+  ),
+}));
 
 /**
  * US-259. La excepción de TLS para el bridge Hue solo vale algo si está **acotada**,
@@ -29,7 +37,7 @@ let server: Server;
 let port = 0;
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'krakenos-tls-'));
+  dir = tmpDir('krakenos-tls-');
   const key = join(dir, 'k.pem');
   const cert = join(dir, 'c.pem');
   execFileSync('openssl', [

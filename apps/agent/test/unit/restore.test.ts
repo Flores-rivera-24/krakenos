@@ -1,5 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { encryptArchive, packArchive, type ArchiveEntry } from '../../src/system/backup.js';
@@ -10,6 +9,7 @@ import {
   stageRestoreAsync,
 } from '../../src/system/restore.js';
 import { keyFilePaths } from '../../src/system/key-paths.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** Rutas de las tres claves dentro de `dir` (en producción salen de `keyFilePaths(env)`). */
 function clavesEn(dir: string) {
@@ -27,7 +27,7 @@ describe('restore (US-104)', () => {
   let tmp: string;
 
   beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'kr-restore-'));
+    tmp = tmpDir('kr-restore-');
   });
 
   afterEach(() => {

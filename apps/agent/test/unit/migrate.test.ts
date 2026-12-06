@@ -4,14 +4,12 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -30,6 +28,7 @@ import {
   type MigrationErrorCode,
   type MigrationFile,
 } from '../../src/db/migrate.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Aplicador propio de migraciones (US-275). Dos familias:
@@ -45,7 +44,7 @@ const realMigrations = join(agentRoot, 'prisma', 'migrations');
 
 const tmpDirs: string[] = [];
 function tmp(): string {
-  const d = mkdtempSync(join(tmpdir(), 'krakenos-migrate-'));
+  const d = tmpDir('krakenos-migrate-');
   tmpDirs.push(d);
   return d;
 }

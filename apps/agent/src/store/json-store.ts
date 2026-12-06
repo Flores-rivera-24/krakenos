@@ -97,11 +97,15 @@ export class FileJsonStore<T extends Identifiable> implements JsonStore<T> {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw err;
     }
+    let parsed: unknown;
     try {
-      return JSON.parse(raw) as T[];
+      parsed = JSON.parse(raw);
     } catch (err) {
       throw new CorruptJsonStoreError(this.path, { cause: err });
     }
+    // Un JSON válido que no es una lista (`{}`) es tan inservible como uno corrupto.
+    if (!Array.isArray(parsed)) throw new CorruptJsonStoreError(this.path);
+    return parsed as T[];
   }
 
   /** Escritura atómica: fichero temporal único + `fsync` + `rename` (US-52). */

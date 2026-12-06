@@ -2,14 +2,12 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 // prettier-ignore
@@ -40,6 +38,7 @@ import { NODE_VERSION, resolveTarget } from '../../../../scripts/package/target.
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { NODE_KEYRING, assertSha256, expectedSha256, verifySignature } from '../../../../scripts/package/node-runtime.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * US-284 — funciones puras del empaquetado (`pnpm package`): destino por plataforma y
@@ -99,7 +98,7 @@ describe('assertSha256', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('pasa con la suma real y lanza con otra nombrando las dos', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'pkg-sha-'));
+    dir = tmpDir('pkg-sha-');
     const f = join(dir, 'x.bin');
     writeFileSync(f, 'contenido');
     const real = createHash('sha256').update('contenido').digest('hex');
@@ -190,7 +189,7 @@ describe('pruneNodeModules', () => {
   const EXTS = ['js', 'mjs', 'wasm-base64.js', 'wasm-base64.mjs'];
 
   function arbol(conSqlite: boolean): string {
-    dir = mkdtempSync(join(tmpdir(), 'pkg-prune-'));
+    dir = tmpDir('pkg-prune-');
     const runtime = join(dir, '.pnpm/@prisma+client@7.10.0/node_modules/@prisma/client/runtime');
     for (const db of [...BASES, ...(conSqlite ? ['sqlite'] : [])])
       for (const v of VARIANTES)
@@ -237,7 +236,7 @@ describe('pruneUnreachable', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('borra solo lo que ningun symlink alcanza, siguiendo la cadena transitiva', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'pkg-reach-'));
+    dir = tmpDir('pkg-reach-');
     const pnpm = join(dir, '.pnpm');
     for (const n of ['a@1', 'b@1', 'huerfano@1', '@s+c@1']) {
       mkdirSync(join(pnpm, n, 'node_modules', n.split('@')[0] || '@s'), { recursive: true });
@@ -264,7 +263,7 @@ describe('pruneUnreachable', () => {
 describe('assertNoSecrets', () => {
   let dir = '';
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
-  const nuevo = () => (dir = mkdtempSync(join(tmpdir(), 'pkg-sec-')));
+  const nuevo = () => (dir = tmpDir('pkg-sec-'));
 
   it('lanza nombrando la ruta con una clave pem', async () => {
     nuevo();
@@ -303,7 +302,7 @@ describe('collectThirdPartyLicenses', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('lista nombre@version, licencia y texto, ordenado por nombre', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'pkg-lic-'));
+    dir = tmpDir('pkg-lic-');
     const pnpm = join(dir, '.pnpm');
     const crea = (carpeta: string, nombre: string, extra: object, lic?: string) => {
       const p = join(pnpm, carpeta, 'node_modules', nombre);
@@ -327,7 +326,7 @@ describe('collectThirdPartyLicenses (nombres de fichero y paquetes propios)', ()
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('reconoce LICENSE-MIT.txt y deja fuera los paquetes @krakenos/*', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'pkg-lic2-'));
+    dir = tmpDir('pkg-lic2-');
     const pnpm = join(dir, '.pnpm');
     const crea = (carpeta: string, nombre: string, version: string, lic?: [string, string]) => {
       const p = join(pnpm, carpeta, 'node_modules', nombre);
@@ -406,7 +405,7 @@ describe('relinkPnpmJunctions', () => {
 
   /** Un node_modules ya movido: sus enlaces apuntan en ABSOLUTO a la ruta vieja que ya no existe. */
   function arbolMovido() {
-    base = mkdtempSync(join(tmpdir(), 'pkg-relink-'));
+    base = tmpDir('pkg-relink-');
     const nm = join(base, 'nuevo', 'node_modules');
     const viejo = join(base, 'old', 'node_modules', '.pnpm');
     const pnpm = join(nm, '.pnpm');
@@ -492,7 +491,7 @@ describe('findWalLeftovers', () => {
   afterEach(() => rmSync(base, { recursive: true, force: true }));
 
   it('devuelve los -wal y -shm que quedan tras parar el agente', () => {
-    base = mkdtempSync(join(tmpdir(), 'pkg-wal-'));
+    base = tmpDir('pkg-wal-');
     mkdirSync(join(base, 'prisma'), { recursive: true });
     writeFileSync(join(base, 'prisma', 'x.db'), '');
     writeFileSync(join(base, 'prisma', 'x.db-wal'), '');
@@ -501,7 +500,7 @@ describe('findWalLeftovers', () => {
   });
 
   it('devuelve [] si la base se cerró limpia', () => {
-    base = mkdtempSync(join(tmpdir(), 'pkg-wal-'));
+    base = tmpDir('pkg-wal-');
     mkdirSync(join(base, 'prisma'), { recursive: true });
     writeFileSync(join(base, 'prisma', 'x.db'), '');
     expect(findWalLeftovers(base)).toEqual([]);
@@ -512,7 +511,7 @@ describe('estado que conserva el segundo arranque', () => {
   let dir = '';
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
   const monta = () => {
-    dir = mkdtempSync(join(tmpdir(), 'pkg-estado-'));
+    dir = tmpDir('pkg-estado-');
     fichero(join(dir, 'keys', 'jwt-private.pem'), 'privada');
     fichero(join(dir, 'keys', 'secretbox.key'), 'caja');
     fichero(join(dir, '.env'), 'PORT=1\n');
@@ -570,7 +569,7 @@ describe('dirSizeMb', () => {
   afterEach(() => rmSync(base, { recursive: true, force: true }));
 
   it('suma los ficheros de forma recursiva, en MB', async () => {
-    base = mkdtempSync(join(tmpdir(), 'pkg-size-'));
+    base = tmpDir('pkg-size-');
     mkdirSync(join(base, 'a', 'b'), { recursive: true });
     writeFileSync(join(base, 'x.bin'), Buffer.alloc(1048576));
     writeFileSync(join(base, 'a', 'b', 'y.bin'), Buffer.alloc(524288));
@@ -599,7 +598,7 @@ describe('enlaces colgantes del paquete', () => {
   afterEach(() => rmSync(base, { recursive: true, force: true }));
 
   function arbol() {
-    base = mkdtempSync(join(tmpdir(), 'pkg-colgantes-'));
+    base = tmpDir('pkg-colgantes-');
     const nm = join(base, 'node_modules');
     mkdirSync(join(nm, '.pnpm', 'a@1', 'node_modules', 'a'), { recursive: true });
     mkdirSync(join(nm, '.pnpm', 'node_modules', '@krakenos'), { recursive: true });

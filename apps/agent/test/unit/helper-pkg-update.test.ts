@@ -4,7 +4,6 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -14,12 +13,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { resolvePaths } from '../../src/config/paths.js';
 import { packageStagingDir } from '../../src/system/package-update.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * `pkg-update` / `pkg-rollback` del helper (corre como ROOT e instala paquetes). Se ejecuta el
@@ -41,7 +40,7 @@ let data: string;
 let stub: string;
 
 beforeAll(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), 'kraken-pkg-base-')));
+  base = realpathSync(tmpDir('kraken-pkg-base-'));
   const entry = join(base, 'entry.ts');
   writeFileSync(
     entry,
@@ -141,7 +140,7 @@ beforeAll(() => {
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 beforeEach(() => {
-  w = realpathSync(mkdtempSync(join(tmpdir(), 'kraken-pkg-')));
+  w = realpathSync(tmpDir('kraken-pkg-'));
   // Valores de PRODUCCIÓN, no inventados: `data` es `KRAKENOS_DATA_DIR` (= KRAKENOS_PKG_DATA_DIR del helper) y el
   // staging lo calcula el agente con `resolvePaths` + `packageStagingDir` (la misma función de `update-runner`).
   // El helper corre SIN `KRAKENOS_PKG_STAGING`: si su default no coincide con el del agente, todo se rechaza (64).

@@ -1,6 +1,6 @@
 import { USER_ROLES } from '@krakenos/types';
 import { describe, expect, it } from 'vitest';
-import { navGroupsForRole, mobileNavForRole } from '@/components/layout/nav';
+import { NAV_GROUPS, navGroupsForRole, mobileNavForRole } from '@/components/layout/nav';
 import '@/lib/i18n/catalog/fragments/usuarios';
 import { t } from '@/lib/i18n';
 import { ROLE_LABEL_KEYS, canControlHome, etiquetaDeRol } from '@/lib/roles';
@@ -39,26 +39,26 @@ describe('lib/roles + nav por rol (US-179)', () => {
 
   it('admin y viewer ven toda la navegación', () => {
     for (const role of ['admin', 'viewer'] as const) {
-      expect(navGroupsForRole(role).map((g) => g.label)).toEqual([
-        'General',
-        'Red',
-        'Hogar',
-        'Red avanzada',
-        'Sistema',
+      expect(navGroupsForRole(role).map((g) => g.id)).toEqual([
+        'general',
+        'red',
+        'hogar',
+        'red-avanzada',
+        'sistema',
       ]);
     }
   });
 
   it('member no ve «Red avanzada»; kid/guest ven la UI reducida', () => {
-    expect(navGroupsForRole('member').map((g) => g.label)).toEqual([
-      'General',
-      'Red',
-      'Hogar',
-      'Sistema',
+    expect(navGroupsForRole('member').map((g) => g.id)).toEqual([
+      'general',
+      'red',
+      'hogar',
+      'sistema',
     ]);
     for (const role of ['kid', 'guest'] as const) {
       const groups = navGroupsForRole(role);
-      expect(groups.map((g) => g.label)).toEqual(['General', 'Hogar', 'Sistema']);
+      expect(groups.map((g) => g.id)).toEqual(['general', 'hogar', 'sistema']);
       const paths = groups.flatMap((g) => g.items.map((i) => i.to));
       expect(paths).not.toContain('/firewall');
       expect(paths).not.toContain('/connect');
@@ -67,15 +67,15 @@ describe('lib/roles + nav por rol (US-179)', () => {
   });
 
   it('modo sencillo (US-176): oculta «Red avanzada» para cualquier rol; avanzado = todo', () => {
-    expect(navGroupsForRole('admin', 'simple').map((g) => g.label)).toEqual([
-      'General',
-      'Red',
-      'Hogar',
-      'Sistema',
+    expect(navGroupsForRole('admin', 'simple').map((g) => g.id)).toEqual([
+      'general',
+      'red',
+      'hogar',
+      'sistema',
     ]);
-    expect(navGroupsForRole('admin', 'advanced').map((g) => g.label)).toContain('Red avanzada');
+    expect(navGroupsForRole('admin', 'advanced').map((g) => g.id)).toContain('red-avanzada');
     // Ausente (sesión antigua) = avanzado: el comportamiento de siempre.
-    expect(navGroupsForRole('admin').map((g) => g.label)).toContain('Red avanzada');
+    expect(navGroupsForRole('admin').map((g) => g.id)).toContain('red-avanzada');
 
     const simple = mobileNavForRole('admin', 'simple');
     const paths = [...simple.primary, ...simple.secondary].map((i) => i.to);
@@ -97,5 +97,19 @@ describe('lib/roles + nav por rol (US-179)', () => {
     // 4 destinos + «Más» = 5 celdas; Conectar va en «Más», el primero (General va antes).
     expect(admin.primary.map((i) => i.to)).toEqual(['/', '/inventory', '/iot', '/traffic']);
     expect(admin.secondary.map((i) => i.to)[0]).toBe('/connect');
+  });
+
+  it('el filtro por rol va por `id`, no por el texto: cambiar la cabecera no lo rompe', () => {
+    const grupo = NAV_GROUPS.find((g) => g.id === 'red-avanzada');
+    if (!grupo) throw new Error('falta el grupo red-avanzada');
+    const original = grupo.labelKey;
+    grupo.labelKey = 'nav.group.system';
+    try {
+      expect(navGroupsForRole('member').map((g) => g.id)).not.toContain('red-avanzada');
+      expect(navGroupsForRole('admin', 'simple').map((g) => g.id)).not.toContain('red-avanzada');
+      expect(navGroupsForRole('admin').map((g) => g.id)).toContain('red-avanzada');
+    } finally {
+      grupo.labelKey = original;
+    }
   });
 });

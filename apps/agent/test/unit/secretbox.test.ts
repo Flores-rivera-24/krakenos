@@ -1,13 +1,4 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -19,6 +10,7 @@ import {
   loadOrCreateSecretbox,
   parseSecretboxKey,
 } from '../../src/config/secretbox.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 describe('secretbox — cifrado de secretos en reposo (US-139)', () => {
   const key = generateSecretboxKey();
@@ -100,7 +92,7 @@ describe('secretbox — cifrado de secretos en reposo (US-139)', () => {
   describe('loadOrCreateSecretbox', () => {
     let dir: string;
     beforeAll(() => {
-      dir = mkdtempSync(join(tmpdir(), 'kraken-secretbox-'));
+      dir = tmpDir('kraken-secretbox-');
     });
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

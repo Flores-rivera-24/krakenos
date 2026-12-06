@@ -1,6 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, rmSync } from 'node:fs';
 import type { Camera, CameraManager, CameraSnapshot } from '@krakenos/types';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +7,7 @@ import {
   normalizeRecordingConfig,
 } from '../../src/modules/cameras/recording.service.js';
 import { buildTestApp, resetDb } from '../helpers/app.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** Manager falso: recordClip devuelve N bytes = durationSec (para pesar el tamaño). */
 class FakeCameras implements CameraManager {
@@ -55,7 +54,7 @@ describe('RecordingService (US-187)', () => {
   });
   beforeEach(async () => {
     await resetDb(app);
-    dir = mkdtempSync(join(tmpdir(), 'rec-svc-'));
+    dir = tmpDir('rec-svc-');
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

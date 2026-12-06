@@ -1,5 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +6,7 @@ import { clearStaleSetupClaim } from '../../src/modules/setup/setup.routes.js';
 import { setupToken } from '../../src/modules/setup/setup-token.js';
 import { authHeader, buildTestApp, resetDb } from '../helpers/app.js';
 import { esperarUnaAuditoria } from '../helpers/audit.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 const baseBody = {
   homeName: 'Hogar Kraken',
@@ -24,7 +24,7 @@ function initBody(extra: Record<string, unknown> = {}): Record<string, unknown> 
 
 describe('rutas de setup', () => {
   let app: FastifyInstance;
-  const tokenFile = join(mkdtempSync(join(tmpdir(), 'krakenos-setup-')), 'setup-token');
+  const tokenFile = join(tmpDir('krakenos-setup-'), 'setup-token');
 
   beforeAll(async () => {
     app = await buildTestApp({ routes: true, setupTokenFile: tokenFile });

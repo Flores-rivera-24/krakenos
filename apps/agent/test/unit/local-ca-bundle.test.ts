@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { builtinModules, createRequire } from 'node:module';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { X509Certificate } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * La CLI de la CA local que ejecuta ROOT (`dist/local-ca.js`, `tsup.root.config.ts`) tiene
@@ -24,7 +24,7 @@ let out: string;
 let aislado: string;
 
 beforeAll(() => {
-  out = mkdtempSync(join(tmpdir(), 'kraken-bundle-'));
+  out = tmpDir('kraken-bundle-');
   const tsup = createRequire(join(AGENT, 'package.json')).resolve('tsup/dist/cli-default.js');
   execFileSync(
     process.execPath,

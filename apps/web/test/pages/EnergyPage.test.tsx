@@ -104,7 +104,7 @@ describe('EnergyPage (US-182)', () => {
     });
     renderPage();
     expect(await screen.findByText('Consumo (Wh)')).toBeInTheDocument();
-    expect(screen.getByText('32 Wh')).toBeInTheDocument();
+    expect(await screen.findByText('32 Wh')).toBeInTheDocument();
   });
 
   it('un admin ve el formulario de precio y lo guarda', async () => {

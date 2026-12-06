@@ -1,14 +1,13 @@
-import { existsSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildServer } from '../../src/server.js';
 import { buildTestApp } from '../helpers/app.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** El arranque real escribe el token de setup: nunca en el estado de desarrollo. */
-const tokenTemporal = (): string =>
-  join(mkdtempSync(join(tmpdir(), 'krakenos-setup-')), 'setup-token');
+const tokenTemporal = (): string => join(tmpDir('krakenos-setup-'), 'setup-token');
 
 /**
  * AUD-21: el cableado REAL (`buildServer`) nunca se ejercitaba en unit/integración

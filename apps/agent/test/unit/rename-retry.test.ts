@@ -1,5 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -7,6 +6,7 @@ import {
   renameSyncWithRetry,
   renameWithRetry,
 } from '../../src/system/rename-retry.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 function errno(code: string): NodeJS.ErrnoException {
   return Object.assign(new Error(`${code}: simulado`), { code });
@@ -92,7 +92,7 @@ describe('renameWithRetry (US-280)', () => {
   });
 
   it('con el rename real mueve el fichero', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'krakenos-rr-'));
+    const dir = tmpDir('krakenos-rr-');
     try {
       writeFileSync(join(dir, 'a'), 'hola');
       await renameWithRetry(join(dir, 'a'), join(dir, 'b'));
@@ -155,7 +155,7 @@ describe('renameSyncWithRetry (US-280)', () => {
   });
 
   it('con el rename real y la espera real mueve el fichero', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'krakenos-rr-'));
+    const dir = tmpDir('krakenos-rr-');
     dirs.push(dir);
     writeFileSync(join(dir, 'a'), 'hola');
     renameSyncWithRetry(join(dir, 'a'), join(dir, 'b'));

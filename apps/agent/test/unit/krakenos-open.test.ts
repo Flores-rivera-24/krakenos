@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * `krakenos-open`: el lanzador de escritorio (SIN privilegios). Lee /etc/krakenos/origin, que es
@@ -17,7 +17,7 @@ const DEFECTO = 'http://localhost:3001';
 
 let raiz: string;
 beforeEach(() => {
-  raiz = mkdtempSync(join(tmpdir(), 'kraken-open-'));
+  raiz = tmpDir('kraken-open-');
   mkdirSync(join(raiz, 'etc', 'krakenos'), { recursive: true });
 });
 afterEach(() => rmSync(raiz, { recursive: true, force: true }));

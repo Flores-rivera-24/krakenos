@@ -3,13 +3,11 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -19,6 +17,7 @@ import { HELPER_PATH, renderEnvFile, renderPackageEnv, stageCommonTree } from '.
 // prettier-ignore
 // @ts-expect-error — idem.
 import { KIND_VARS } from '../../../../scripts/package/launchers/first-run.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** Lo común a los paquetes de Linux: el .env generado y el árbol de archivos que los dos arman. */
 
@@ -36,7 +35,7 @@ const PLANTILLA = [
 
 let raiz: string;
 beforeEach(() => {
-  raiz = mkdtempSync(join(tmpdir(), 'kraken-comun-'));
+  raiz = tmpDir('kraken-comun-');
 });
 afterEach(() => rmSync(raiz, { recursive: true, force: true }));
 

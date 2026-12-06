@@ -50,13 +50,9 @@ const MARCAS: Record<string, string> = {
 
 /**
  * Ficheros enteros cuya constante lleva identificadores internos con forma de palabra.
- * `nav.ts`: `label` es el id con el que se filtran los grupos de la barra lateral
- * (`g.label !== 'Red avanzada'`); la cabecera visible sale de `labelKey`.
+ * Hoy ninguno (`nav.ts` pasó a un `id` propio y dejó de llevar `label`).
  */
-const INTERNOS: Record<string, string> = {
-  'components/layout/nav.ts':
-    'el `label` de cada grupo es un id de filtro; lo visible es `labelKey`',
-};
+const INTERNOS: Record<string, string> = {};
 
 const PROPIEDADES_DE_COPY = new Set([
   'label',

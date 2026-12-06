@@ -1,24 +1,16 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // prettier-ignore
 // @ts-expect-error — script de utilidad en JS puro (fuera del tsconfig del agente).
 import { applyLinks, collectLinks, removeLinks } from '../../../../scripts/package/links.mjs';
+import { tmpDir } from '../helpers/tmp.js';
 
 /** Manifiesto de enlaces de pnpm: el bundler NSIS no copia junctions, el instalador las rehace. */
 
 let raiz: string;
 beforeEach(() => {
-  raiz = mkdtempSync(join(tmpdir(), 'krakenos-links-'));
+  raiz = tmpDir('krakenos-links-');
   const dep = join(raiz, '.pnpm', 'dep@1.0.0', 'node_modules', 'dep');
   mkdirSync(dep, { recursive: true });
   writeFileSync(join(dep, 'index.js'), 'ok');

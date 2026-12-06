@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -14,6 +14,7 @@ import {
   MemoryJsonStore,
 } from '../../src/store/json-store.js';
 import { authHeader, buildTestApp, resetDb, seedUser, signAccess } from '../helpers/app.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 describe('rutas de cámaras', () => {
   let app: FastifyInstance;
@@ -453,7 +454,7 @@ describe('fichero de cámaras corrupto', () => {
   let path: string;
 
   beforeAll(async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'krakenos-cams-'));
+    const dir = tmpDir('krakenos-cams-');
     path = join(dir, 'cameras.json');
     writeFileSync(path, '{ esto no es json');
     app = await buildTestApp({
@@ -498,7 +499,7 @@ describe('fichero de cámaras corrupto', () => {
   });
 
   it('un JSON válido que no es un array también es corrupto', () => {
-    const p = join(mkdtempSync(join(tmpdir(), 'krakenos-cams-')), 'c.json');
+    const p = join(tmpDir('krakenos-cams-'), 'c.json');
     writeFileSync(p, '{"id":"x"}');
     expect(() => loadCameraDefinitions(p)).toThrow(CorruptJsonStoreError);
   });

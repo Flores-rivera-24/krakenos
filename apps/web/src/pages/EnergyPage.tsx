@@ -205,7 +205,7 @@ function EnergyPageBody() {
             <p className="py-12 text-center text-sm text-muted-foreground">{t('energy.noData')}</p>
           ) : (
             <ResponsiveContainer width="100%" height={260}>
-              <BarChart data={chartData}>
+              <BarChart accessibilityLayer={false} data={chartData}>
                 <XAxis dataKey="t" stroke={CHART_COLORS.axis} fontSize={11} minTickGap={20} />
                 <YAxis
                   stroke={CHART_COLORS.axis}
@@ -215,7 +215,9 @@ function EnergyPageBody() {
                 />
                 <Tooltip
                   contentStyle={TOOLTIP_STYLE}
-                  formatter={(v: number) => formatEnergyIn(unit === 'kWh' ? v * 1000 : v, unit)}
+                  formatter={(v) =>
+                    formatEnergyIn(unit === 'kWh' ? Number(v) * 1000 : Number(v), unit)
+                  }
                 />
                 <Bar
                   dataKey="value"

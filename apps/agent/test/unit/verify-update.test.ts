@@ -1,6 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -8,6 +7,7 @@ import {
   verifyUpdate,
   type VerifyUpdateOptions,
 } from '../../src/system/verify-update.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 const pem = (k: ReturnType<typeof generateKeyPairSync>['publicKey']) =>
   k.export({ type: 'spki', format: 'pem' }).toString();
@@ -16,7 +16,7 @@ const NAME = 'krakenos_0.3.0_amd64.deb';
 
 let dir: string;
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'verupd-'));
+  dir = tmpDir('verupd-');
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 

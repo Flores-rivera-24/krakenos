@@ -1,5 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
@@ -14,6 +13,7 @@ import {
 } from '../../src/system/restore.js';
 import { migrateWithRestoreSafety } from '../../src/system/boot-migrate.js';
 import { keyFilePaths } from '../../src/system/key-paths.js';
+import { tmpDir } from '../helpers/tmp.js';
 
 /**
  * Restaurar una copia de una versión MÁS NUEVA del agente: el aplicador de migraciones
@@ -25,7 +25,7 @@ import { keyFilePaths } from '../../src/system/key-paths.js';
 const PASS = 'restaurar-larga-1';
 
 function sandbox(): { dir: string; migrations: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'kr-restore-newer-'));
+  const dir = tmpDir('kr-restore-newer-');
   const migrations = join(dir, 'migrations');
   for (const [name, sql] of [
     ['20260101000000_uno', 'CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);'],
