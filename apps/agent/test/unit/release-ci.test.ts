@@ -20,7 +20,41 @@ function jobs(): Record<string, string> {
 
 const J = jobs();
 const release = J['release'] ?? '';
-const cabecera = (j: string) => j.slice(0, j.indexOf('\n    steps:'));
+/** Lo del job que no es un paso: sus claves a nivel de job, también las que van DESPUÉS de `steps:`. */
+const cabecera = (j: string) =>
+  j.replace(/^ {4}steps:\n[\s\S]*?(?=^ {4}[a-z][\w-]*:|(?![\s\S]))/m, '');
+
+/** El paso que empieza en `ancla` (hasta el siguiente paso del mismo nivel, `- name:`/`- uses:`/`- run:` a 6 espacios). */
+function pasoQue(j: string, ancla: string): string {
+  const resto = j.slice(j.indexOf(ancla));
+  const fin = resto.search(/\n {6}- (?:name|uses|run):/);
+  return fin < 0 ? resto : resto.slice(0, fin);
+}
+
+describe('helpers de lectura del YAML (cabecera, pasoQue) con YAML de ejemplo', () => {
+  it('cabecera ve un env: de job escrito DESPUÉS de steps: (antes se cortaba en steps:)', () => {
+    const job =
+      '    needs: [build-test]\n    steps:\n      - run: echo hola\n    env:\n      UPDATE_VERIFY_PUBLIC_KEY: x\n';
+    expect(cabecera(job)).toContain('UPDATE_VERIFY_PUBLIC_KEY');
+  });
+
+  it('cabecera no mira dentro de los pasos: lo que está en un run: no es un env: de job', () => {
+    const job = '    needs: [build-test]\n    steps:\n      - run: echo UPDATE_VERIFY_PUBLIC_KEY\n';
+    expect(cabecera(job)).not.toContain('UPDATE_VERIFY_PUBLIC_KEY');
+  });
+
+  it('pasoQue no corta en la primera línea en blanco del paso (antes sí: falso rojo)', () => {
+    const paso =
+      '      - uses: actions/download-artifact@v8\n        with:\n          pattern: x\n\n          merge-multiple: true\n      - name: otro\n        run: echo\n';
+    expect(pasoQue(paso, 'actions/download-artifact')).toContain('merge-multiple: true');
+  });
+
+  it('pasoQue no se sale del paso al siguiente (antes sí: falso verde)', () => {
+    const paso =
+      '      - uses: actions/download-artifact@v8\n        with:\n          pattern: x\n      - name: otro\n        with:\n          merge-multiple: true\n';
+    expect(pasoQue(paso, 'actions/download-artifact')).not.toContain('merge-multiple: true');
+  });
+});
 
 describe('ci.yml (job release)', () => {
   it('lee los jobs (guard de tamaño: si el parseo se rompe, nada de lo de abajo vigila)', () => {
@@ -224,8 +258,7 @@ describe('ci.yml (job release-ensayo)', () => {
 
   it('la descarga de artefactos junta todo en una carpeta (merge-multiple) en release y en el ensayo', () => {
     for (const j of [release, ensayo]) {
-      const paso = j.slice(j.indexOf('actions/download-artifact'));
-      expect(paso.slice(0, paso.indexOf('\n\n'))).toContain('merge-multiple: true');
+      expect(pasoQue(j, 'actions/download-artifact')).toContain('merge-multiple: true');
     }
   });
 });

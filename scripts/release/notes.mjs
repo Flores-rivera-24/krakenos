@@ -14,10 +14,13 @@ import { fileURLToPath } from 'node:url';
 // Cualquier guion (ASCII o tipográfico) cuenta: `US‑12` con guion no rompible también es un id interno.
 const HYPHEN = '[-‐-―−]';
 const ID = new RegExp(`\\bUS${HYPHEN}\\d+\\w*`, 'gi');
-// Solo referencias: tras closes/fixes/…, o un #N pegado a `(`/`,`/`;`/inicio o seguido de `)`/`,`/`;`/fin.
-// Un `#12` a mitad de frase («el paso #12») no lo es y se conserva.
+// Solo referencias: tras closes/fixes/…, o un #N pegado a `(`/`,`/`;`/inicio o seguido de `)`/`,`/`;`/`.`/fin,
+// y nunca pegado a una palabra (`C#12` no lo es). Un `#12` a mitad de frase («el paso #12») no lo es y se conserva.
 const REF_ISSUE =
-  /\b(?:closes?|fixes?|resolves?|refs?)\s+#\d+\b|(?:(?<=^|[(,;]\s*)#\d+\b|#\d+\b(?=\s*(?:[),;]|$)))/gi;
+  /\b(?:closes?|fixes?|resolves?|refs?)\s+#\d+\b|(?<!\w)#\d+\b(?=\s*(?:[).,;]|$))|(?<=^|[(,;]\s*)#\d+\b/gi;
+// Marca que deja una referencia quitada: se borra con los espacios de delante, para que no queden huecos ni
+// puntuación suelta. Un carácter de uso privado: un asunto de git no lo trae.
+const MARCA = '\uE000';
 const BREAKING_BODY = /^BREAKING[ -]CHANGE:/m;
 const FUGA = new RegExp(`\\bUS${HYPHEN}\\d+|docs/internal`, 'i');
 
@@ -28,9 +31,22 @@ export function parseCommit(subject, body = '') {
   const breaking = bang || BREAKING_BODY.test(body);
   const text = crudo
     .replace(ID, '')
-    .replace(REF_ISSUE, '')
+    .replace(REF_ISSUE, MARCA)
+    // paréntesis que solo tenían referencias (`(ver #12)`), con o sin «ver»: se cambia por la marca, así
+    // la regla de abajo ve también los puntos que lo rodeaban (`a. (ver #12).` → `a.`)
+    .replace(
+      new RegExp(`\\((?=[^()]*${MARCA})\\s*(?:(?:ver|v[ée]ase)\\s+)?[\\s${MARCA},;/.]*\\)`, 'g'),
+      MARCA,
+    )
     .replace(/\(\s*[/,;\s]*\)/g, '') // paréntesis que se quedaron sin nada
-    .replace(/,(\s*,)+/g, ',')
+    // Un punto antes y otro después de la referencia que se juntan al quitarla: vale uno. Solo ahí: los
+    // puntos suspensivos que ya traía el asunto (`espera...`) no se tocan.
+    .replace(new RegExp(`\\.\\s*${MARCA}\\.`, 'g'), '.')
+    .replace(new RegExp(`\\s*${MARCA}`, 'g'), '') // la referencia y sus espacios de delante
+    .replace(/([,;])(\s*[,;])+/g, '$1') // `a; ; b` y `a,, b` → `a; b` y `a, b`
+    // Un `.` o `)` que cierra la cláusula (no seguido de letra: `el .env` y `.NET` son palabras, no cierres).
+    .replace(/[,;:]\s*(?=[.)](?!\w)|$)/g, '') // `algo, .` → `algo.`; `(x, #12)` → `(x)`; `x; .` → `x.`
+    .replace(/\s+(?=[.)](?!\w))/g, '') // nunca espacio antes de un `.` o `)` que cierra
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([:,;])/g, '$1') // `foo US-3: bar` → `foo : bar` → `foo: bar`
     .replace(/^[:,;\s]+|[:,;\s]+$/g, '')
@@ -119,9 +135,10 @@ function main([ref, version, carpeta]) {
   } catch {
     throw new Error('no hay una versión anterior de la que partir');
   }
-  // %x1f separa asunto y cuerpo, %x1e cierra el commit: el cuerpo solo sirve para detectar BREAKING CHANGE.
-  const commits = git('log', '--no-merges', '--format=%s%x1f%b%x1e', `${prev}..${ref}`)
-    .split('\x1e')
+  // %x1f separa asunto y cuerpo; -z cierra cada commit con NUL (no puede estar en un mensaje), así que un
+  // cuerpo con otro carácter de control no inventa commits. El cuerpo solo sirve para detectar BREAKING CHANGE.
+  const commits = git('log', '-z', '--no-merges', '--format=%s%x1f%b', `${prev}..${ref}`)
+    .split('\0')
     .map((r) => r.replace(/^\n/, ''))
     .filter(Boolean)
     .map((r) => {
