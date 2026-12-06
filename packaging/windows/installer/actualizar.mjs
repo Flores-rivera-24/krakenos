@@ -14,6 +14,7 @@ import * as fsp from 'node:fs/promises';
 import { get as httpsGet } from 'node:https';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { entornoSeguro, MARCA_HKLM, stopService, waitHealthy } from './steps.mjs';
 import { carpetaReal, copiarSinEnlaces, escribirEstado } from './actualizar-fs.mjs';
@@ -95,13 +96,111 @@ const fase = (ctx, estado, phase) => {
 
 /** Ejecuta un instalador con tope; si se cuelga, mata el árbol. Devuelve el código (o `null` si venció). */
 async function correrInstalador(ctx, exe) {
+  await anotarVentanas(ctx).catch(() => {});
   const r = await ctx.run(exe, ['/S'], { cwd: ctx.adminDir, timeoutMs: INSTALADOR_MAX_MS });
+  ventanas(ctx).instalo = true;
   if (r.timedOut) {
     ctx.log(`el instalador no terminó en ${INSTALADOR_MAX_MS} ms: se mata el árbol`);
     await ctx.run('taskkill.exe', ['/T', '/F', '/PID', String(r.pid)]);
     return null;
   }
   return r.code;
+}
+
+// --- La ventana de escritorio (krakenos-window.exe) ---------------------------------------------------
+// El instalador la cierra al actualizar y esto corre como SYSTEM en la sesión 0: no puede abrir nada en el
+// escritorio de nadie. Se anotan los dueños ANTES de instalar y, tras el último instalador, se pide a una
+// tarea programada con token interactivo de cada usuario (sin contraseña: solo corre con su sesión abierta)
+// que la abra. NADA de esto cambia el resultado de la actualización: todo fallo es solo `ctx.log`.
+const VENTANAS_MS = 30_000;
+const EXE_VENTANA = 'krakenos-window.exe';
+// Dueño `DOMINIO\usuario`: sin saltos de línea ni `|` (separador de la salida) y con un tope de longitud.
+const DUENO = /^[^\\|\r\n\0]{1,128}\\[^\\|\r\n\0]{1,128}$/;
+const normaRuta = (p) => String(p).replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+
+// Sin datos del usuario en el texto: el programa y la tarea viajan por el entorno (`KR_*`).
+const PS_ANOTAR =
+  `$ErrorActionPreference='Stop'; ` +
+  `Get-CimInstance Win32_Process -Filter "Name='${EXE_VENTANA}'" | ForEach-Object { ` +
+  `$o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; ` +
+  `if ($_.ExecutablePath -and $o.User) { 'KRVENTANA|' + $_.ExecutablePath + '|' + $o.Domain + '\\' + $o.User } }`;
+const PS_RELANZAR =
+  `$ErrorActionPreference='Stop'; ` +
+  `$a = New-ScheduledTaskAction -Execute $env:KR_EXE; ` +
+  `$p = New-ScheduledTaskPrincipal -UserId $env:KR_USER -LogonType Interactive; ` +
+  `$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries ` +
+  `-ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew; ` +
+  `Register-ScheduledTask -TaskPath '\\KrakenOS\\' -TaskName $env:KR_TASK -Action $a -Principal $p -Settings $s -Force | Out-Null; ` +
+  `Start-ScheduledTask -TaskPath '\\KrakenOS\\' -TaskName $env:KR_TASK`;
+
+const estadoVentanas = new WeakMap();
+const ventanas = (ctx) => {
+  let v = estadoVentanas.get(ctx);
+  if (!v) estadoVentanas.set(ctx, (v = { duenos: null, instalo: false }));
+  return v;
+};
+
+/** PowerShell por ruta absoluta (no por PATH), con tope; nunca lanza: `null` si falla o vence. */
+async function powershell(ctx, guion, env) {
+  const exe = `${ctx.systemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  try {
+    const r = await ctx.run(exe, ['-NoProfile', '-NonInteractive', '-Command', guion], {
+      timeoutMs: VENTANAS_MS,
+      env,
+    });
+    if (r.timedOut) throw new Error(`no terminó en ${VENTANAS_MS} ms`);
+    if (r.code !== 0) throw new Error(`salió con ${r.code}: ${recortar(r.stdout ?? '')}`);
+    return r.stdout ?? '';
+  } catch (e) {
+    ctx.log(`ventana de escritorio: PowerShell falló: ${recortar(e.message)}`);
+    return null;
+  }
+}
+
+/** Dueños de los `krakenos-window.exe` de ESTA instalación. Se anotan una sola vez (revertir reutiliza la lista). */
+async function anotarVentanas(ctx) {
+  const v = ventanas(ctx);
+  if (v.duenos) return;
+  v.duenos = [];
+  const salida = await powershell(ctx, PS_ANOTAR, {});
+  if (salida === null) return;
+  const propio = normaRuta(join(ctx.installDir, EXE_VENTANA));
+  const vistos = new Set();
+  for (const linea of salida.split(/\r?\n/)) {
+    if (!linea.startsWith('KRVENTANA|')) continue;
+    const resto = linea.slice('KRVENTANA|'.length);
+    const corte = resto.indexOf('|');
+    const ruta = resto.slice(0, corte);
+    const dueno = resto.slice(corte + 1);
+    if (corte < 0 || normaRuta(ruta) !== propio) continue;
+    if (!DUENO.test(dueno)) {
+      ctx.log('ventana de escritorio: dueño con forma inválida, se ignora');
+      continue;
+    }
+    if (!vistos.has(dueno.toLowerCase())) {
+      vistos.add(dueno.toLowerCase());
+      v.duenos.push(dueno);
+    }
+  }
+}
+
+/**
+ * Tras el ÚLTIMO instalador: una tarea de un solo uso por usuario (nombre fijo por usuario, `-Force`: no se
+ * acumulan), sin argumentos (ventana visible). La tarea queda en `\KrakenOS`, que `uninstallAll` vacía.
+ * Sin instalador no hay nada que reabrir (`recuperar` tras un reinicio: la ventana arranca por la entrada Run).
+ */
+async function relanzarVentanas(ctx) {
+  try {
+    const v = ventanas(ctx);
+    if (!v.instalo || !v.duenos?.length) return;
+    const exe = join(ctx.installDir, EXE_VENTANA);
+    for (const dueno of v.duenos) {
+      const tarea = `AbrirVentana-${createHash('sha256').update(dueno.toLowerCase()).digest('hex').slice(0, 12)}`;
+      await powershell(ctx, PS_RELANZAR, { KR_USER: dueno, KR_EXE: exe, KR_TASK: tarea });
+    }
+  } catch (e) {
+    ctx.log(`ventana de escritorio: no se pudo reabrir: ${recortar(e.message)}`);
+  }
 }
 
 const sana = async (ctx, ms) => {
@@ -151,6 +250,7 @@ export async function revertir(ctx, estado, pasos = []) {
     ? { step: 'rollback', status: 'failed', detail: detalle }
     : { step: 'rollback', status: 'ok' };
   await terminar(ctx, estado, resultado(ctx, estado, false, !detalle, [...pasos, paso]));
+  await relanzarVentanas(ctx);
 }
 
 export async function recuperar(ctx) {
@@ -381,20 +481,25 @@ export async function actualizar(ctx) {
         estado,
         resultado(ctx, estado, true, false, [{ step: 'apply', status: 'ok' }]),
       );
+      await relanzarVentanas(ctx);
       return limpiar(ctx);
     }
-    await revertir(ctx, estado, [paso]);
+    await revertir(ctx, estado, [paso]); // revertir reabre las ventanas tras SU instalador
     return limpiar(ctx);
   });
 }
 
-function crearRun(adminDir) {
-  return (cmd, args, { cwd = adminDir, timeoutMs } = {}) =>
+export function crearRun(adminDir) {
+  return (cmd, args, { cwd = adminDir, timeoutMs, env } = {}) =>
     new Promise((resolve) => {
       let stdout = '';
       let p;
       try {
-        p = spawn(cmd, args, { cwd, env: entornoSeguro(process.env), windowsHide: true });
+        p = spawn(cmd, args, {
+          cwd,
+          env: { ...entornoSeguro(process.env), ...env },
+          windowsHide: true,
+        });
       } catch (e) {
         return resolve({ code: 1, stdout: String(e) });
       }
@@ -455,6 +560,7 @@ if (import.meta.main) {
     adminDir,
     installDir: join(dirname(fileURLToPath(import.meta.url)), '..'),
     nodeExe: process.execPath,
+    systemRoot: process.env.SystemRoot,
     run: crearRun(adminDir),
     fs: fsp,
     realpath: realpathSync,
