@@ -32,17 +32,20 @@ export function parseCommit(subject, body = '') {
   const text = crudo
     .replace(ID, '')
     .replace(REF_ISSUE, MARCA)
-    // paréntesis que solo tenían referencias (`(ver #12)` → nada), con o sin «ver»
+    // paréntesis que solo tenían referencias (`(ver #12)`), con o sin «ver»: se cambia por la marca, así
+    // la regla de abajo ve también los puntos que lo rodeaban (`a. (ver #12).` → `a.`)
     .replace(
       new RegExp(`\\((?=[^()]*${MARCA})\\s*(?:(?:ver|v[ée]ase)\\s+)?[\\s${MARCA},;/.]*\\)`, 'g'),
-      '',
+      MARCA,
     )
     .replace(/\(\s*[/,;\s]*\)/g, '') // paréntesis que se quedaron sin nada
+    // Un punto antes y otro después de la referencia que se juntan al quitarla: vale uno. Solo ahí: los
+    // puntos suspensivos que ya traía el asunto (`espera...`) no se tocan.
+    .replace(new RegExp(`\\.\\s*${MARCA}\\.`, 'g'), '.')
     .replace(new RegExp(`\\s*${MARCA}`, 'g'), '') // la referencia y sus espacios de delante
     .replace(/([,;])(\s*[,;])+/g, '$1') // `a; ; b` y `a,, b` → `a; b` y `a, b`
     // Un `.` o `)` que cierra la cláusula (no seguido de letra: `el .env` y `.NET` son palabras, no cierres).
     .replace(/[,;:]\s*(?=[.)](?!\w)|$)/g, '') // `algo, .` → `algo.`; `(x, #12)` → `(x)`; `x; .` → `x.`
-    .replace(/\.{2,}/g, '.') // `a. .` → `a.`
     .replace(/\s+(?=[.)](?!\w))/g, '') // nunca espacio antes de un `.` o `)` que cierra
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([:,;])/g, '$1') // `foo US-3: bar` → `foo : bar` → `foo: bar`

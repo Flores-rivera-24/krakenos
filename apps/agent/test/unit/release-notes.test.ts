@@ -70,6 +70,10 @@ describe('parseCommit', () => {
     ['fix: a (ver #12.) b', 'a b'],
     ['fix: a. #12. b', 'a. b'],
     ['fix: mira el .env y .NET #12', 'mira el .env y .NET'],
+    ['fix: carga más rápida...', 'carga más rápida...'],
+    ['fix: espera... #12.', 'espera...'],
+    ['fix: espera... (closes #12).', 'espera...'],
+    ['fix: a. (ver #12).', 'a.'],
   ])('limpia %j → %j sin puntuación huérfana', (entrada, salida) => {
     expect(parseCommit(entrada)?.text).toBe(salida);
   });
