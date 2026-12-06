@@ -54,6 +54,9 @@ const CATEGORY_ART: Record<GuideCategory, ProductArtKind> = {
   qos: 'qos',
 };
 
+/** Id del único aviso que ve quien no administra; las tarjetas bloqueadas lo enlazan. */
+const AVISO_ADMIN_ID = 'connect-aviso-admin';
+
 /** Ilustración para una guía. El modo demo (icono `FlaskConical`) prima sobre la categoría. */
 function guideToArtKind(guide: IntegrationGuide): ProductArtKind {
   if (guide.icon === 'FlaskConical') return 'demo';
@@ -342,12 +345,21 @@ export function ConnectPage() {
     <div className="mx-auto max-w-5xl space-y-8 p-6">
       <header className="space-y-3">
         <h1 className="text-kr-xl font-semibold text-kr-primary">{t('connect.title')}</h1>
-        <p className="max-w-2xl text-kr-base text-kr-secondary">{t('connect.intro')}</p>
-        <Callout variant="info" title={t('connect.explore.title')}>
-          {t('connect.explore.before')}
-          <strong>{t('connect.explore.strong')}</strong>
-          {t('connect.explore.after')}
-        </Callout>
+        {isAdmin ? (
+          <>
+            <p className="max-w-2xl text-kr-base text-kr-secondary">{t('connect.intro')}</p>
+            <Callout variant="info" title={t('connect.explore.title')}>
+              {t('connect.explore.before')}
+              <strong>{t('connect.explore.strong')}</strong>
+              {t('connect.explore.after')}
+            </Callout>
+          </>
+        ) : (
+          // Un único aviso: las tarjetas bloqueadas lo referencian con aria-describedby.
+          <div id={AVISO_ADMIN_ID}>
+            <Callout variant="info">{t('connect.adminOnlyIntro')}</Callout>
+          </div>
+        )}
       </header>
 
       {error && (
@@ -536,7 +548,7 @@ export function ConnectPage() {
 interface ConnectCardProps {
   guide: IntegrationGuide;
   connected: boolean;
-  /** Quien no es administrador no conecta: la tarjeta lo dice y no hace nada. */
+  /** Quien no es administrador no conecta: la tarjeta no hace nada y describe el aviso de arriba. */
   adminOnly: boolean;
   onClick: () => void;
 }
@@ -550,6 +562,7 @@ function ConnectCard({ guide, connected, adminOnly, onClick }: ConnectCardProps)
       onClick={onClick}
       // `aria-disabled` y no `disabled`: la tarjeta sigue en el orden de foco y el aviso se lee con ella.
       aria-disabled={adminOnly || undefined}
+      aria-describedby={adminOnly ? AVISO_ADMIN_ID : undefined}
       className={cn(
         'group flex h-full items-start gap-3 rounded-xl border border-kr bg-kr-surface p-4 text-left transition-all duration-150',
         'hover:-translate-y-0.5 hover:border-kr-accent hover:shadow-kr-glow-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-kr-ring',
@@ -573,9 +586,6 @@ function ConnectCard({ guide, connected, adminOnly, onClick }: ConnectCardProps)
           <span className="block truncate text-kr-xs text-kr-muted">{guide.vendor}</span>
         )}
         <span className="block text-kr-xs text-kr-secondary">{t(TIER_HINT[guide.tier])}</span>
-        {adminOnly && (
-          <span className="block text-kr-xs text-kr-secondary">{t('connect.adminOnly')}</span>
-        )}
       </span>
     </button>
   );

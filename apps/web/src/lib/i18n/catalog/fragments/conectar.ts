@@ -43,7 +43,8 @@ export const esConectar = {
   'connect.wizardTitle': 'Conectar {name}',
   'connect.wizardSubtitle': 'Te guiamos paso a paso',
   'connect.connected': 'Conectado',
-  'connect.adminOnly': 'Solo un administrador puede conectar integraciones.',
+  'connect.adminOnlyIntro':
+    'Solo un administrador puede conectar integraciones. Aquí ves cómo está cada una.',
   'connect.status.title': 'Estado de tus integraciones',
   'connect.domain.driver': 'Router',
   'connect.domain.vpn': 'VPN',

@@ -98,6 +98,14 @@ describe('ConnectPage', () => {
     }
   });
 
+  it('quien administra ve la introducción y el recuadro de modo demostración, y ningún aviso de solo administrador', async () => {
+    renderPage();
+    expect(await screen.findByText(INTRO_ADMIN)).toBeVisible();
+    expect(screen.getByText('¿Solo quieres explorar?')).toBeVisible();
+    expect(screen.queryByText(AVISO_NO_ADMIN)).toBeNull();
+    expect(screen.queryByText(/Solo un administrador/)).toBeNull();
+  });
+
   describe('en inglés', () => {
     afterEach(() => setLocale('es', { persist: false }));
 
@@ -143,6 +151,11 @@ describe('ConnectPage', () => {
   });
 });
 
+const AVISO_NO_ADMIN =
+  'Solo un administrador puede conectar integraciones. Aquí ves cómo está cada una.';
+const INTRO_ADMIN =
+  'Elige el tipo de aparato o función y te guiamos paso a paso, sin tecnicismos. No necesitas salir de aquí ni leer manuales.';
+
 describe('ConnectPage — roles que no son admin', () => {
   const STATUS = {
     states: {
@@ -186,15 +199,24 @@ describe('ConnectPage — roles que no son admin', () => {
     expect(screen.getAllByText('Conectado')).toHaveLength(1);
   });
 
-  it('una tarjeta de asistente avisa de que solo un administrador conecta, no navega y conserva el foco', async () => {
+  it('muestra un único aviso arriba y oculta la introducción y el recuadro de modo demostración', async () => {
+    renderPage();
+    await screen.findByText('Estado de tus integraciones');
+    expect(screen.getAllByText(AVISO_NO_ADMIN)).toHaveLength(1);
+    expect(screen.getByText(AVISO_NO_ADMIN)).toBeVisible();
+    expect(screen.queryByText(INTRO_ADMIN)).toBeNull();
+    // «Modo demostración» sigue como nombre de una tarjeta; el recuadro se busca por su título.
+    expect(screen.queryByText('¿Solo quieres explorar?')).toBeNull();
+  });
+
+  it('una tarjeta bloqueada no repite el aviso, conserva aria-disabled, no navega y conserva el foco', async () => {
     const user = userEvent.setup();
     renderPage();
     const card = await screen.findByRole('button', { name: /OpenWrt/ });
     expect(card).toHaveAttribute('aria-disabled', 'true');
     expect(card).not.toBeDisabled();
-    expect(
-      within(card).getByText('Solo un administrador puede conectar integraciones.'),
-    ).toBeVisible();
+    expect(card).toHaveAccessibleDescription(AVISO_NO_ADMIN);
+    expect(within(card).queryByText(/Solo un administrador/)).toBeNull();
     card.focus();
     await user.click(card);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -207,7 +229,7 @@ describe('ConnectPage — roles que no son admin', () => {
     renderPage();
     const card = await screen.findByRole('button', { name: /Tuya/ });
     expect(card).toHaveAttribute('aria-disabled', 'true');
-    expect(within(card).getByText(/Solo un administrador/)).toBeVisible();
+    expect(card).toHaveAccessibleDescription(AVISO_NO_ADMIN);
     card.focus();
     await user.click(card);
     expect(card).toHaveFocus();
