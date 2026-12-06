@@ -23,6 +23,7 @@ Un umbral se pone donde duele si hay regresión, no donde siempre pasa.
 | Regresión                              | Toda la suite + _gates_ estructurales                                                                                                                                                                                                                                                                                                                                                                                                         | —                                     | Sí                                                                   |
 | Estructurales (caja blanca)            | Barridos sobre la tabla de rutas real                                                                                                                                                                                                                                                                                                                                                                                                         | `apps/agent/test/integration`         | Sí                                                                   |
 | Mutación                               | Stryker                                                                                                                                                                                                                                                                                                                                                                                                                                       | `apps/agent/stryker.config.json`      | Sí                                                                   |
+| Propiedades                            | fast-check (`fc.assert(fc.property(...))` dentro de `it`): parsers de MQTT Discovery (nunca lanzan; null o tipos declarados; un payload válido no da null), evaluador de bloqueo (una propiedad por fuente: manual, horario, pausa y pausa caducada) y evaluador de horarios (contra un oráculo por minuto de la semana, con ventanas que cruzan medianoche)                                                                                  | `apps/agent/test/unit/*.prop.test.ts` | Sí                                                                   |
 | Rendimiento (carga)                    | autocannon                                                                                                                                                                                                                                                                                                                                                                                                                                    | `scripts/qa/perf-api.mjs`             | No (bajo demanda)                                                    |
 | Rendimiento (tamaño)                   | Presupuesto de bundle por sesión (carga inicial = `index-*` + `modulepreload` de `dist/index.html`, y peso de cada ruta de `App.tsx` por el grafo de `dist/.vite/manifest.json`; falla cerrado sin manifest, sin `index.html`, con una ruta ausente o con menos de 15 rutas)                                                                                                                                                                  | `apps/web/scripts/bundle-budget.mjs`  | Sí                                                                   |
 | Seguridad — secretos                   | gitleaks                                                                                                                                                                                                                                                                                                                                                                                                                                      | CI                                    | Sí                                                                   |
@@ -233,6 +234,44 @@ que funciona salvo probándolo. Al añadir uno:
 Ojo con los gates que leen de git (`git ls-files`): **no ven un fichero nuevo hasta
 que está en el índice**. Haz `git add` antes de darlos por buenos, o te dirán que
 todo está bien sobre un fichero que ni han mirado.
+
+---
+
+## Tests intermitentes
+
+Un test que falla sin que haya cambiado el código es un defecto del test o del
+código, no ruido. La política:
+
+- **Sin reintentos automáticos nuevos.** Un reintento esconde el fallo en lugar de
+  explicarlo. La causa se busca y se arregla en el test (esperar al dato, inyectar el
+  reloj o la dependencia) o en el código.
+- **Cada test nuevo se corre 5 veces seguidas antes del PR**, por ejemplo
+  `for i in 1 2 3 4 5; do pnpm --filter @krakenos/agent exec vitest run <archivo> || break; done`.
+- **Un fallo sin cambio de código se anota aquí** (fecha, test, síntoma, causa y
+  estado) y se arregla o se pone en cuarentena explícita (`test.fixme` con el motivo),
+  nunca se deja pasar con «volver a lanzar».
+- **Un fallo de fast-check es un bug, no un intermitente.** Se reproduce con la semilla
+  y el `path` que imprime la salida
+  (`fc.assert(fc.property(...), { seed, path, endOnFailure: true })`), y el
+  contraejemplo mínimo que muestra es el caso del arreglo. Las propiedades no fijan
+  `seed`: cada ejecución explora entradas nuevas.
+
+**Excepciones vigentes** (pendientes de revisar, ninguna es un modelo a copiar):
+
+- `apps/agent/vitest.config.ts`: `retry: 1` en los tests de disco, solo en Windows
+  (los picos del runner de «Tests en Windows» no eran tests al límite).
+- `e2e/playwright.config.ts`: `retries: 1` en CI para la suite e2e, descrito en
+  `docs/e2e.md`.
+
+**Registro** (casos reales, con el commit que los cerró):
+
+| Fecha      | Test                                    | Síntoma                                                                 | Causa                                                                        | Estado                                                       |
+| ---------- | --------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| 2026-12-05 | Tests con tope de tiempo                | Fallaban con la máquina cargada                                         | Topes demasiado justos para un equipo ocupado                                | Corregido (`2c82f57`, PR #260)                               |
+| 2026-11-23 | Suscripción y envío de push             | Timeout de 5 s y escrituras posteriores al `resetDb` del test siguiente | Resolvía DNS real y un resolver lento agotaba el tiempo                      | Corregido (`58d31d8`, PR #217)                               |
+| 2026-11-17 | Tests en Windows (varios, de disco)     | Fallos aislados de un archivo en un run                                 | Picos de todo el runner, no tests al límite                                  | Mitigado con `retry: 1` solo en Windows (`ac25e50`, PR #192) |
+| 2026-10-13 | Bloqueo por intentos de login (lockout) | Fallo no reproducible tal cual                                          | Causa aceptada: salto del reloj de pared (WSL) dentro de una ventana de 30 s | Corregido: el test fija `Date` (`09c8c55`, PR #76)           |
+| 2026-10-12 | `DashboardPage`                         | Fallaba según cuándo resolvían los widgets                              | Los widgets `lazy()` con gráficas no estaban cargados al asertar             | Corregido: se precargan (`5ae0ab0`)                          |
 
 ---
 
