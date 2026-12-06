@@ -188,33 +188,33 @@ const LEER_Y_ARRANCAR = /^(GRGX|FRFX|0x1200a9)$/i;
 
 /**
  * Compara el CONJUNTO de ACE leído de Windows con lo esperado, por SID: SYSTEM y Administradores con control
- * total y, si hay servicio, solo leer y ejecutar. Cualquier otra ACE (Users, Authenticated Users…), una
- * denegación o un derecho de más devuelve el motivo; '' si todo cuadra.
+ * total y, si hay servicio, solo leer y ejecutar. Windows puede devolver una ACE repetida del mismo SID: cada copia
+ * se valida por separado (tipo `A`, SID permitido, derechos que casan con su regex), y el conjunto de SIDs tiene que
+ * ser exactamente el esperado. Cualquier otra ACE (Users, Authenticated Users…), una denegación o un derecho de más
+ * en CUALQUIER copia devuelve el motivo (con el SDDL leído); '' si todo cuadra.
  */
 export function checkTaskSddl(sddl, serviceSid) {
+  const en = ` en «${sddl}»`;
   const dacl = /D:[A-Z]*((?:\([^)]*\))*)/.exec(sddl);
-  if (!dacl) return `no se pudo leer la DACL de «${sddl}»`;
-  const vistas = new Map();
-  for (const [, ace] of (dacl[1] ?? '').matchAll(/\(([^)]*)\)/g)) {
-    const f = (ace ?? '').split(';');
-    const [tipo, , derechos = '', , , quien = ''] = f;
-    const sid = (ALIAS[quien.toUpperCase()] ?? quien).toUpperCase();
-    if (f.length < 6 || tipo !== 'A') return `ACE ilegible o que no es de permiso: (${ace})`;
-    if (vistas.has(sid)) return `ACE repetida de ${sid}`;
-    vistas.set(sid, derechos);
-  }
+  if (!dacl) return `no se pudo leer la DACL${en}`;
   const esperadas = new Map([
     [SID_SYSTEM, TOTAL],
     [SID_ADMINS, TOTAL],
   ]);
   if (serviceSid) esperadas.set(serviceSid.toUpperCase(), LEER_Y_ARRANCAR);
-  for (const [sid, derechos] of vistas) {
+  const vistos = new Set();
+  for (const [, ace] of (dacl[1] ?? '').matchAll(/\(([^)]*)\)/g)) {
+    const f = (ace ?? '').split(';');
+    const [tipo, , derechos = '', , , quien = ''] = f;
+    const sid = (ALIAS[quien.toUpperCase()] ?? quien).toUpperCase();
+    if (f.length < 6 || tipo !== 'A') return `ACE ilegible o que no es de permiso: (${ace})${en}`;
     const re = esperadas.get(sid);
-    if (!re) return `ACE inesperada de ${sid}`;
+    if (!re) return `ACE inesperada de ${sid}${en}`;
     if (!re.test(derechos))
-      return `ACE de ${sid} con derechos distintos de los esperados (${derechos})`;
+      return `ACE de ${sid} con derechos distintos de los esperados (${derechos})${en}`;
+    vistos.add(sid);
   }
-  for (const sid of esperadas.keys()) if (!vistas.has(sid)) return `falta la ACE de ${sid}`;
+  for (const sid of esperadas.keys()) if (!vistos.has(sid)) return `falta la ACE de ${sid}${en}`;
   return '';
 }
 

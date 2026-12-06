@@ -204,12 +204,50 @@ describe('taskSddl y checkTaskSddl', () => {
     }
   });
 
-  it('rechaza el servicio en la tarea Recuperar, una denegación, una ACE que falta y una repetida', () => {
+  it('rechaza el servicio en la tarea Recuperar, una denegación, una ACE que falta', () => {
     expect(checkTaskSddl(`${BASE_SDDL}(A;;GRGX;;;${SID})`, undefined)).not.toBe('');
     expect(checkTaskSddl(`${BASE_SDDL}(D;;GRGX;;;${SID})`, SID)).not.toBe('');
     expect(checkTaskSddl('D:P(A;;FA;;;SY)', undefined)).not.toBe('');
-    expect(checkTaskSddl(`${BASE_SDDL}(A;;FA;;;SY)`, undefined)).not.toBe('');
     expect(checkTaskSddl('', SID)).not.toBe('');
+  });
+});
+
+describe('checkTaskSddl con ACE repetidas (las que Windows añade)', () => {
+  it('(a) acepta SYSTEM repetido si cada copia es control total', () => {
+    expect(checkTaskSddl('D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;SY)', undefined)).toBe('');
+  });
+
+  it('(b) rechaza la segunda copia de SYSTEM sin control total', () => {
+    expect(checkTaskSddl('D:P(A;;FA;;;SY)(A;;GR;;;SY)(A;;FA;;;BA)', undefined)).not.toBe('');
+  });
+
+  it('(c) rechaza duplicar al servicio con control total (derecho de más en una copia)', () => {
+    expect(checkTaskSddl(`${BASE_SDDL}(A;;GRGX;;;${SID})(A;;FA;;;${SID})`, SID)).not.toBe('');
+  });
+
+  it('una copia repetida que es una denegación sigue siendo error', () => {
+    expect(checkTaskSddl(`${BASE_SDDL}(D;;FA;;;SY)`, undefined)).not.toBe('');
+  });
+
+  it('un SID repetido que falta o sobra en el conjunto sigue siendo error', () => {
+    expect(checkTaskSddl('D:P(A;;FA;;;SY)(A;;FA;;;SY)', undefined)).not.toBe('');
+    expect(checkTaskSddl(`${BASE_SDDL}(A;;FA;;;SY)(A;;GRGX;;;BU)`, undefined)).not.toBe('');
+  });
+
+  it('(d) todo mensaje de error incluye el SDDL leído', () => {
+    const casos: [string, string | undefined][] = [
+      ['D:P(A;;FA;;;SY)(A;;GR;;;SY)(A;;FA;;;BA)', undefined],
+      [`${BASE_SDDL}(D;;GRGX;;;${SID})`, SID],
+      ['D:P(A;;FA;;;SY)', undefined],
+      [`${BASE_SDDL}(A;;GRGX;;;BU)`, undefined],
+      [`${BASE_SDDL}(A;;GA;;;${SID})`, SID],
+      ['sin dacl', SID],
+    ];
+    for (const [sddl, sid] of casos) {
+      const m = checkTaskSddl(sddl, sid);
+      expect(m, sddl).not.toBe('');
+      expect(m, sddl).toContain(`«${sddl}»`);
+    }
   });
 });
 
