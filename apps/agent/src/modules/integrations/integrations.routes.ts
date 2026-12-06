@@ -94,12 +94,12 @@ export const integrationsRoutes: FastifyPluginAsync<IntegrationsRoutesOpts> = as
   // EGRESS_STRICT también loopback + rangos privados (multi-tenant, Fase 4).
   const egressPolicy: EgressPolicy = { blockPrivate: env.egressStrict };
 
-  // Lectura: cualquier usuario autenticado. Escritura: solo admin.
+  // `/status`: cualquier usuario autenticado. El resto (la config, también la lectura): solo admin.
   app.addHook('preHandler', app.authenticate);
   const adminOnly = app.requireRole('admin');
 
   // Catálogo de integraciones + config efectiva por dominio (secretos redactados).
-  app.get('/', { schema: overviewSchema }, async () => {
+  app.get('/', { schema: overviewSchema, preHandler: adminOnly }, async () => {
     const infos = await store.list();
     const byDomain = new Map(infos.map((i) => [i.domain, i]));
     const states = runtime.states();
