@@ -185,7 +185,7 @@ verifica todo por su cuenta: firma y suma del paquete, que el instalador anterio
 libre. Si algo de eso falta, **no se instala nada** y la tarjeta dice por qué (`INSTALL_REFUSED`).
 
 - **Dónde:** el estado de la tarea vive en `%ProgramData%\KrakenOS-admin\estado\actualizacion.json` y su registro en
-  `%ProgramData%\KrakenOS-admin\logs\actualizar.log`. La carpeta `KrakenOS-admin` la escribe solo SYSTEM: el servicio la lee, no la modifica.
+  `%ProgramData%\KrakenOS-admin\logs\actualizar.log`. La carpeta `KrakenOS-admin` la escriben solo SYSTEM y Administradores: el servicio la lee, no la modifica.
 - **Vuelta atrás:** si la versión nueva falla, la tarea restaura la base de datos y reinstala la versión anterior, y la tarjeta
   lo dice (`revertida`). Si ni la reversión sale bien, la tarjeta lo dice también y **no ofrece reintentar**: hay que reinstalar
   a mano con el instalador de la versión que tenías.

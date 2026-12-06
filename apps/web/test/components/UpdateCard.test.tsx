@@ -601,9 +601,21 @@ describe('UpdateCard: actualización en Windows (US-291b)', () => {
     expect(
       await screen.findByText(/no se pudo revertir, así que KrakenOS puede haber quedado a medias/),
     ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Actualizar ahora/ })).not.toBeInTheDocument();
     expect(
       screen.getByText(/%ProgramData%\\KrakenOS-admin\\logs\\actualizar\.log/),
     ).toBeInTheDocument();
+  });
+
+  it('un viewer con windows-service sin tarea no ve taskMissing ni nada que pida acción', async () => {
+    setAdmin('viewer');
+    apiMock.get.mockResolvedValue({ ...winPlan, helperReady: false });
+    render(<UpdateCard />);
+    expect(await screen.findByText(/1\.2\.0/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/tarea de actualización que instala el instalador/),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Actualizar ahora/ })).not.toBeInTheDocument();
   });
 
   it('INSTALL_REFUSED en Windows: installRefusedWindows', async () => {

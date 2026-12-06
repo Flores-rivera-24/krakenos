@@ -204,8 +204,10 @@ export function UpdateCard() {
 
             {plan.mode === 'windows-service' &&
             (!plan.canSelfUpdate || plan.helperReady === false) ? (
-              // Sin la tarea de SYSTEM no hay botón ni comando que dar: se dice qué falta.
-              <p className="text-kr-sm text-kr-secondary">{t('settings.update.taskMissing')}</p>
+              // Sin la tarea de SYSTEM no hay botón ni comando que dar: se dice qué falta, y solo a quien administra.
+              isAdmin && (
+                <p className="text-kr-sm text-kr-secondary">{t('settings.update.taskMissing')}</p>
+              )
             ) : plan.canSelfUpdate ? (
               plan.blockedReason === 'NODE_TOO_OLD' ? (
                 <Callout variant="warning" standing>
