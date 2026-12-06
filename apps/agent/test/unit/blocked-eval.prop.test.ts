@@ -79,20 +79,24 @@ describe('evaluateBlocked (propiedades)', () => {
 
   it('fila pausa caducada: pausedUntil <= now no bloquea y no se devuelve', () => {
     fc.assert(
-      fc.property(ahora, fc.integer({ min: 0, max: 30 * 24 * 3_600_000 }), (now, atras) => {
-        // atras = 0 es el instante exacto de caducar: la pausa ya no cuenta.
-        const r = evaluateBlocked({
-          ...inerte(now),
-          pausedUntil: new Date(now.getTime() - atras),
-        });
-        expect(r.blocked).toBe(false);
-        expect(r.reasons).toEqual([]);
-        expect(r.pausedUntil).toBeNull();
-      }),
+      fc.property(
+        ahora,
+        fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 30 * 24 * 3_600_000 })),
+        (now, atras) => {
+          // atras = 0 es el instante exacto de caducar: la pausa ya no cuenta.
+          const r = evaluateBlocked({
+            ...inerte(now),
+            pausedUntil: new Date(now.getTime() - atras),
+          });
+          expect(r.blocked).toBe(false);
+          expect(r.reasons).toEqual([]);
+          expect(r.pausedUntil).toBeNull();
+        },
+      ),
     );
   });
 
-  it('fila horario: «schedule» aparece exactamente cuando activeBlockedMacs incluye la MAC', () => {
+  it('fila horario: la fuente horario es exactamente activeBlockedMacs (cableado; la semántica la prueba schedule-eval.prop)', () => {
     fc.assert(
       fc.property(horarios, ahora, (schedules, now) => {
         const r = evaluateBlocked({ ...inerte(now), schedules });
@@ -111,11 +115,11 @@ describe('evaluateBlocked (propiedades)', () => {
     );
   });
 
-  it('combinación: razones = unión de las fuentes, en orden estable, y blocked ⇔ hay alguna', () => {
+  it('combinación (la fuente horario se toma de activeBlockedMacs: cableado): razones = unión de las fuentes, en orden estable, y blocked ⇔ hay alguna', () => {
     fc.assert(
       fc.property(
         fc.boolean(),
-        fc.option(fc.integer({ min: -1000, max: 1000 }), { nil: null }),
+        fc.option(fc.oneof(fc.constant(0), fc.integer({ min: -1000, max: 1000 })), { nil: null }),
         horarios,
         ahora,
         (isBlocked, offsetMs, schedules, now) => {
