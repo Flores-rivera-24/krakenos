@@ -63,6 +63,13 @@ describe('parseCommit', () => {
     ['fix: algo (x, #12)', 'algo (x)'],
     ['fix: arregla C#12', 'arregla C#12'],
     ['fix: arregla el paso #12 del asistente', 'arregla el paso #12 del asistente'],
+    ['fix: arregla algo, closes #12.', 'arregla algo.'],
+    ['fix: arregla algo, #12.', 'arregla algo.'],
+    ['fix: x; #12.', 'x.'],
+    ['fix: arregla algo (closes #12).', 'arregla algo.'],
+    ['fix: a (ver #12.) b', 'a b'],
+    ['fix: a. #12. b', 'a. b'],
+    ['fix: mira el .env y .NET #12', 'mira el .env y .NET'],
   ])('limpia %j → %j sin puntuación huérfana', (entrada, salida) => {
     expect(parseCommit(entrada)?.text).toBe(salida);
   });

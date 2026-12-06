@@ -20,7 +20,7 @@ const REF_ISSUE =
   /\b(?:closes?|fixes?|resolves?|refs?)\s+#\d+\b|(?<!\w)#\d+\b(?=\s*(?:[).,;]|$))|(?<=^|[(,;]\s*)#\d+\b/gi;
 // Marca que deja una referencia quitada: se borra con los espacios de delante, para que no queden huecos ni
 // puntuación suelta. Un carácter de uso privado: un asunto de git no lo trae.
-const MARCA = '';
+const MARCA = '\uE000';
 const BREAKING_BODY = /^BREAKING[ -]CHANGE:/m;
 const FUGA = new RegExp(`\\bUS${HYPHEN}\\d+|docs/internal`, 'i');
 
@@ -34,13 +34,16 @@ export function parseCommit(subject, body = '') {
     .replace(REF_ISSUE, MARCA)
     // paréntesis que solo tenían referencias (`(ver #12)` → nada), con o sin «ver»
     .replace(
-      new RegExp(`\\((?=[^()]*${MARCA})\\s*(?:(?:ver|v[ée]ase)\\s+)?[\\s${MARCA},;/]*\\)`, 'g'),
+      new RegExp(`\\((?=[^()]*${MARCA})\\s*(?:(?:ver|v[ée]ase)\\s+)?[\\s${MARCA},;/.]*\\)`, 'g'),
       '',
     )
     .replace(/\(\s*[/,;\s]*\)/g, '') // paréntesis que se quedaron sin nada
     .replace(new RegExp(`\\s*${MARCA}`, 'g'), '') // la referencia y sus espacios de delante
     .replace(/([,;])(\s*[,;])+/g, '$1') // `a; ; b` y `a,, b` → `a; b` y `a, b`
-    .replace(/[,;]\s*\)/g, ')') // `(x, #12)` → `(x,)` → `(x)`
+    // Un `.` o `)` que cierra la cláusula (no seguido de letra: `el .env` y `.NET` son palabras, no cierres).
+    .replace(/[,;:]\s*(?=[.)](?!\w)|$)/g, '') // `algo, .` → `algo.`; `(x, #12)` → `(x)`; `x; .` → `x.`
+    .replace(/\.{2,}/g, '.') // `a. .` → `a.`
+    .replace(/\s+(?=[.)](?!\w))/g, '') // nunca espacio antes de un `.` o `)` que cierra
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([:,;])/g, '$1') // `foo US-3: bar` → `foo : bar` → `foo: bar`
     .replace(/^[:,;\s]+|[:,;\s]+$/g, '')
