@@ -65,6 +65,8 @@ function renderPage() {
       <Routes>
         <Route path="/connect" element={<ConnectPage />} />
         <Route path="/vpn" element={<div>PÁGINA VPN</div>} />
+        <Route path="/cameras" element={<div>PÁGINA CÁMARAS</div>} />
+        <Route path="/settings" element={<div>PÁGINA AJUSTES</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -184,16 +186,51 @@ describe('ConnectPage — roles que no son admin', () => {
     expect(screen.getAllByText('Conectado')).toHaveLength(1);
   });
 
-  it('cada tarjeta avisa de que solo un administrador conecta y no abre el asistente', async () => {
+  it('una tarjeta de asistente avisa de que solo un administrador conecta, no navega y conserva el foco', async () => {
     const user = userEvent.setup();
     renderPage();
     const card = await screen.findByRole('button', { name: /OpenWrt/ });
-    expect(card).toBeDisabled();
+    expect(card).toHaveAttribute('aria-disabled', 'true');
+    expect(card).not.toBeDisabled();
     expect(
       within(card).getByText('Solo un administrador puede conectar integraciones.'),
     ).toBeVisible();
+    card.focus();
     await user.click(card);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText('PÁGINA VPN')).not.toBeInTheDocument();
+    expect(card).toHaveFocus();
+  });
+
+  it('Tuya (su destino no enseña nada a quien no administra) se trata como bloqueada', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const card = await screen.findByRole('button', { name: /Tuya/ });
+    expect(card).toHaveAttribute('aria-disabled', 'true');
+    expect(within(card).getByText(/Solo un administrador/)).toBeVisible();
+    card.focus();
+    await user.click(card);
+    expect(card).toHaveFocus();
+    expect(screen.queryByText('PÁGINA AJUSTES')).not.toBeInTheDocument();
+  });
+
+  it('las tarjetas que solo llevan a una pantalla de lectura siguen activas y navegan', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const vpn = await screen.findByRole('button', { name: /Acceso remoto/ });
+    expect(vpn).not.toHaveAttribute('aria-disabled', 'true');
+    expect(within(vpn).queryByText(/Solo un administrador/)).toBeNull();
+    await user.click(vpn);
+    expect(await screen.findByText('PÁGINA VPN')).toBeInTheDocument();
+  });
+
+  it('la tarjeta de Cámaras navega a /cameras para quien no administra', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const cam = await screen.findByRole('button', { name: /Cámara IP/ });
+    expect(cam).not.toHaveAttribute('aria-disabled', 'true');
+    await user.click(cam);
+    expect(await screen.findByText('PÁGINA CÁMARAS')).toBeInTheDocument();
   });
 });
 

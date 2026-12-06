@@ -303,7 +303,16 @@ export function ConnectPage() {
     [viewByDomain],
   );
 
+  /**
+   * Quien no administra no puede abrir un asistente (escribe config). Las tarjetas que solo llevan
+   * a una pantalla de lectura (Cámaras, Acceso remoto) siguen activas; Tuya no: su destino
+   * (Ajustes → Integraciones) no le enseña nada de Tuya a un no admin.
+   */
+  const isBlocked = (guide: IntegrationGuide): boolean =>
+    !isAdmin && (guide.kind === 'tuya' || !NAVIGATE_RULES.some((r) => r.match(guide)));
+
   const onCardClick = (guide: IntegrationGuide) => {
+    if (isBlocked(guide)) return;
     const action = resolve(guide);
     if (!action) return;
     if (action.type === 'navigate') navigate(action.to);
@@ -483,7 +492,7 @@ export function ConnectPage() {
                     key={guide.id}
                     guide={guide}
                     connected={isAdmin && isConnected(guide)}
-                    adminOnly={!isAdmin}
+                    adminOnly={isBlocked(guide)}
                     onClick={() => onCardClick(guide)}
                   />
                 ))}
@@ -539,11 +548,12 @@ function ConnectCard({ guide, connected, adminOnly, onClick }: ConnectCardProps)
     <button
       type="button"
       onClick={onClick}
-      disabled={adminOnly}
+      // `aria-disabled` y no `disabled`: la tarjeta sigue en el orden de foco y el aviso se lee con ella.
+      aria-disabled={adminOnly || undefined}
       className={cn(
         'group flex h-full items-start gap-3 rounded-xl border border-kr bg-kr-surface p-4 text-left transition-all duration-150',
         'hover:-translate-y-0.5 hover:border-kr-accent hover:shadow-kr-glow-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-kr-ring',
-        adminOnly && 'cursor-default hover:translate-y-0 hover:border-kr hover:shadow-none',
+        adminOnly && 'cursor-not-allowed hover:translate-y-0 hover:border-kr hover:shadow-none',
       )}
     >
       <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-kr-muted bg-kr-elevated transition-colors group-hover:border-kr-accent-glow">
