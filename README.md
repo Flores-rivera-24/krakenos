@@ -91,9 +91,9 @@ Más en [`docs/updates.md`](docs/updates.md) y [`docs/recovery.md`](docs/recover
 
 ### Paquetes y portables de Linux
 
-Paquetes con su propio Node, sin `git` ni pnpm en el servidor. A partir de la próxima versión se
-adjuntan a la página de versiones, con `SHA256SUMS`; mientras tanto, se construyen desde este
-repositorio.
+Paquetes con su propio Node, sin `git` ni pnpm en el servidor. Se adjuntan a la página de versiones
+del repositorio, con `SHA256SUMS`. Las versiones anteriores a la 0.3.0 no los traen: para ellas, se
+construyen desde este repositorio.
 
 | Sistema                   | Arquitectura  | Archivo                                 | Guía                                                                    |
 | ------------------------- | ------------- | --------------------------------------- | ----------------------------------------------------------------------- |
@@ -106,7 +106,7 @@ verificar en hardware real).
 
 ### Windows
 
-A partir de la próxima versión, instalador `KrakenOS-Setup-<versión>-x64.exe` (Windows x64), sin firmar: instala el servicio y la ventana
+Instalador `KrakenOS-Setup-<versión>-x64.exe` (Windows x64), sin firmar: instala el servicio y la ventana
 de escritorio. Guía, con el aviso de SmartScreen: [`docs/install-windows.md`](docs/install-windows.md)
 (aún sin verificar en un equipo real). Sin servidor VPN, cortafuegos ni QoS propios, y sin
 actualización automática.

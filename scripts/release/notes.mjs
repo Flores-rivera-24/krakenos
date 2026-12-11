@@ -111,7 +111,7 @@ export function buildNotes({ commits, assets, repo }) {
   md += `## Actualizar\n\n- Desde la app: [\`docs/updates.md\`](${doc('updates.md')}).\n`;
   md += `- Instalación y actualización de los paquetes de Linux: [\`docs/install-linux-package.md\`](${doc('install-linux-package.md')}).\n`;
   if (assets.some((a) => /-x64\.exe$/.test(a)))
-    md += `- Windows: se actualiza a mano; guía en [\`docs/install-windows.md\`](${doc('install-windows.md')}).\n`;
+    md += `- Windows: desde la 0.3.0 se actualiza desde la app (**Ajustes → Sistema → Actualizaciones**). Si tienes la 0.2.0, instala la 0.3.0 a mano una vez con el instalador; guía en [\`docs/install-windows.md\`](${doc('install-windows.md')}).\n`;
   return md;
 }
 
